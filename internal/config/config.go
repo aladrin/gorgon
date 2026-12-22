@@ -36,8 +36,12 @@ type Config struct {
 	CPUs          int                    `yaml:"cpus,omitempty" json:"cpus,omitempty"`
 	Memory        int                    `yaml:"memory,omitempty" json:"memory,omitempty"`
 	DiskGB        int                    `yaml:"disk_gb,omitempty" json:"disk_gb,omitempty"`
+	DiskBus       string                 `yaml:"disk_bus,omitempty" json:"disk_bus,omitempty"`
 	IOMode        string                 `yaml:"io_mode,omitempty" json:"io_mode,omitempty"`
 	Firmware      string                 `yaml:"firmware,omitempty" json:"firmware,omitempty"`
+	MachineType   string                 `yaml:"machine_type,omitempty" json:"machine_type,omitempty"`
+	MgmtNICModel  string                 `yaml:"mgmt_nic_model,omitempty" json:"mgmt_nic_model,omitempty"`
+	SerialMode    string                 `yaml:"serial_mode,omitempty" json:"serial_mode,omitempty"`
 	Limits        ResourceLimits         `yaml:"limits,omitempty" json:"limits,omitempty"`
 	SSH           SSHConfig              `yaml:"ssh,omitempty" json:"ssh,omitempty"`
 	SyncedFolders []SyncedFolder         `yaml:"synced_folders,omitempty" json:"synced_folders,omitempty"`
@@ -57,10 +61,11 @@ type ResourceLimits struct {
 	MaxCPUs     int `yaml:"max_cpus,omitempty" json:"max_cpus,omitempty"`
 }
 
-// SSHConfig configures guest SSH credentials and key injection.
+// SSHConfig configures guest SSH credentials, wait behavior, and key injection.
 type SSHConfig struct {
 	Username            string   `yaml:"username,omitempty" json:"username,omitempty"`
 	Port                int      `yaml:"port,omitempty" json:"port,omitempty"`
+	Wait                *bool    `yaml:"wait,omitempty" json:"wait,omitempty"`
 	InsertKey           *bool    `yaml:"insert_key,omitempty" json:"insert_key,omitempty"`
 	AuthorizeRoot       *bool    `yaml:"authorize_root,omitempty" json:"authorize_root,omitempty"`
 	ForwardAgent        bool     `yaml:"forward_agent,omitempty" json:"forward_agent,omitempty"`
@@ -93,6 +98,10 @@ type BoxSpec struct {
 	Arch          string `yaml:"arch,omitempty" json:"arch,omitempty"`
 	Format        string `yaml:"format,omitempty" json:"format,omitempty"`
 	Firmware      string `yaml:"firmware,omitempty" json:"firmware,omitempty"`
+	DiskBus       string `yaml:"disk_bus,omitempty" json:"disk_bus,omitempty"`
+	NICModel      string `yaml:"nic_model,omitempty" json:"nic_model,omitempty"`
+	MachineType   string `yaml:"machine_type,omitempty" json:"machine_type,omitempty"`
+	Provider      string `yaml:"provider,omitempty" json:"provider,omitempty"`
 }
 
 // MachineSpec describes one virtual machine inside a gorgon lab.
@@ -105,8 +114,12 @@ type MachineSpec struct {
 	CPUs           int               `yaml:"cpus,omitempty" json:"cpus,omitempty"`
 	Memory         int               `yaml:"memory,omitempty" json:"memory,omitempty"`
 	DiskGB         int               `yaml:"disk_gb,omitempty" json:"disk_gb,omitempty"`
+	DiskBus        string            `yaml:"disk_bus,omitempty" json:"disk_bus,omitempty"`
 	IOMode         string            `yaml:"io_mode,omitempty" json:"io_mode,omitempty"`
 	Firmware       string            `yaml:"firmware,omitempty" json:"firmware,omitempty"`
+	MachineType    string            `yaml:"machine_type,omitempty" json:"machine_type,omitempty"`
+	MgmtNICModel   string            `yaml:"mgmt_nic_model,omitempty" json:"mgmt_nic_model,omitempty"`
+	SerialMode     string            `yaml:"serial_mode,omitempty" json:"serial_mode,omitempty"`
 	CPUModel       string            `yaml:"cpu_model,omitempty" json:"cpu_model,omitempty"`
 	ExtraQEMUArgs  []string          `yaml:"extra_qemu_args,omitempty" json:"extra_qemu_args,omitempty"`
 	SSH            *SSHConfig        `yaml:"ssh,omitempty" json:"ssh,omitempty"`
@@ -274,11 +287,31 @@ func (c *Config) normalize() {
 	if c.Memory == 0 {
 		c.Memory = 1024
 	}
+	if strings.TrimSpace(c.DiskBus) == "" {
+		c.DiskBus = "auto"
+	} else {
+		c.DiskBus = strings.ToLower(strings.TrimSpace(c.DiskBus))
+	}
 	if strings.TrimSpace(c.IOMode) == "" {
 		c.IOMode = "auto"
 	}
 	if strings.TrimSpace(c.Firmware) == "" {
 		c.Firmware = "auto"
+	}
+	if strings.TrimSpace(c.MachineType) == "" {
+		c.MachineType = "auto"
+	} else {
+		c.MachineType = strings.ToLower(strings.TrimSpace(c.MachineType))
+	}
+	if strings.TrimSpace(c.MgmtNICModel) == "" {
+		c.MgmtNICModel = "auto"
+	} else {
+		c.MgmtNICModel = strings.ToLower(strings.TrimSpace(c.MgmtNICModel))
+	}
+	if strings.TrimSpace(c.SerialMode) == "" {
+		c.SerialMode = "auto"
+	} else {
+		c.SerialMode = strings.ToLower(strings.TrimSpace(c.SerialMode))
 	}
 
 	c.SSH = mergeSSH(SSHConfig{}, &c.SSH)
@@ -348,11 +381,31 @@ func (c *Config) normalize() {
 		if m.DiskGB == 0 {
 			m.DiskGB = c.DiskGB
 		}
+		if strings.TrimSpace(m.DiskBus) == "" {
+			m.DiskBus = c.DiskBus
+		} else {
+			m.DiskBus = strings.ToLower(strings.TrimSpace(m.DiskBus))
+		}
 		if strings.TrimSpace(m.IOMode) == "" {
 			m.IOMode = c.IOMode
 		}
 		if strings.TrimSpace(m.Firmware) == "" {
 			m.Firmware = c.Firmware
+		}
+		if strings.TrimSpace(m.MachineType) == "" {
+			m.MachineType = c.MachineType
+		} else {
+			m.MachineType = strings.ToLower(strings.TrimSpace(m.MachineType))
+		}
+		if strings.TrimSpace(m.MgmtNICModel) == "" {
+			m.MgmtNICModel = c.MgmtNICModel
+		} else {
+			m.MgmtNICModel = strings.ToLower(strings.TrimSpace(m.MgmtNICModel))
+		}
+		if strings.TrimSpace(m.SerialMode) == "" {
+			m.SerialMode = c.SerialMode
+		} else {
+			m.SerialMode = strings.ToLower(strings.TrimSpace(m.SerialMode))
 		}
 
 		mergedSSH := mergeSSH(c.SSH, m.SSH)
@@ -389,6 +442,8 @@ func (c *Config) normalize() {
 			}
 			if strings.TrimSpace(d.Bus) == "" {
 				d.Bus = "virtio"
+			} else {
+				d.Bus = strings.ToLower(strings.TrimSpace(d.Bus))
 			}
 		}
 
@@ -401,6 +456,8 @@ func (c *Config) normalize() {
 			}
 			if strings.TrimSpace(nic.Model) == "" {
 				nic.Model = "virtio-net-pci"
+			} else {
+				nic.Model = strings.ToLower(strings.TrimSpace(nic.Model))
 			}
 			if nic.MTU == 0 {
 				if nw, ok := c.Networks[nic.Network]; ok && nw.MTU > 0 {
@@ -493,6 +550,11 @@ func (c *Config) Validate(checkFiles bool) error {
 		if m.Memory < 128 {
 			return fmt.Errorf("%w: machine %q: memory %d MiB is below 128 MiB minimum", ErrInvalidConfig, name, m.Memory)
 		}
+		switch m.DiskBus {
+		case "auto", "virtio", "nvme", "scsi", "lsi", "sata", "ide":
+		default:
+			return fmt.Errorf("%w: machine %q: unsupported disk_bus %q", ErrInvalidConfig, name, m.DiskBus)
+		}
 		switch m.IOMode {
 		case "auto", "direct", "cached":
 		default:
@@ -502,6 +564,21 @@ func (c *Config) Validate(checkFiles bool) error {
 		case "auto", "bios", "uefi":
 		default:
 			return fmt.Errorf("%w: machine %q: unsupported firmware %q", ErrInvalidConfig, name, m.Firmware)
+		}
+		switch m.MachineType {
+		case "auto", "q35", "pc", "virt":
+		default:
+			return fmt.Errorf("%w: machine %q: unsupported machine_type %q", ErrInvalidConfig, name, m.MachineType)
+		}
+		switch m.MgmtNICModel {
+		case "auto", "virtio-net-pci", "e1000", "e1000e", "rtl8139", "vmxnet3":
+		default:
+			return fmt.Errorf("%w: machine %q: unsupported mgmt_nic_model %q", ErrInvalidConfig, name, m.MgmtNICModel)
+		}
+		switch m.SerialMode {
+		case "auto", "file", "socket":
+		default:
+			return fmt.Errorf("%w: machine %q: unsupported serial_mode %q", ErrInvalidConfig, name, m.SerialMode)
 		}
 
 		if m.Autostart == nil || *m.Autostart {
@@ -527,7 +604,7 @@ func (c *Config) Validate(checkFiles bool) error {
 				return fmt.Errorf("%w: machine %q disk %q: unsupported format %q", ErrInvalidConfig, name, d.Name, d.Format)
 			}
 			switch d.Bus {
-			case "virtio", "nvme", "scsi":
+			case "virtio", "nvme", "scsi", "lsi", "sata", "ide":
 			default:
 				return fmt.Errorf("%w: machine %q disk %q: unsupported bus %q", ErrInvalidConfig, name, d.Name, d.Bus)
 			}
@@ -548,6 +625,11 @@ func (c *Config) Validate(checkFiles bool) error {
 			}
 			if nic.MTU < 576 || nic.MTU > 9216 {
 				return fmt.Errorf("%w: machine %q nic[%d]: mtu %d outside 576..9216", ErrInvalidConfig, name, idx, nic.MTU)
+			}
+			switch nic.Model {
+			case "auto", "virtio-net-pci", "e1000", "e1000e", "rtl8139", "vmxnet3":
+			default:
+				return fmt.Errorf("%w: machine %q nic[%d]: unsupported model %q", ErrInvalidConfig, name, idx, nic.Model)
 			}
 		}
 
@@ -701,6 +783,10 @@ func mergeSSH(base SSHConfig, over *SSHConfig) SSHConfig {
 		}
 		if over.Port != 0 {
 			res.Port = over.Port
+		}
+		if over.Wait != nil {
+			v := *over.Wait
+			res.Wait = &v
 		}
 		if over.InsertKey != nil {
 			v := *over.InsertKey

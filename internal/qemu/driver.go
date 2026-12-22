@@ -250,6 +250,9 @@ func (d *Driver) Up(ctx context.Context, names []string, opts UpOptions) error {
 			return err
 		}
 
+		_, defaultMach, _, _ := ResolveAccelAndCPU(spec.Arch, spec.CPUModel, d.Host)
+		_, _, _, _, sshWait := ResolveMachineHardware(spec, boxMeta, defaultMach)
+
 		ms, err := d.prepareMachineArtifacts(ctx, name, spec, boxMeta, existing, privKeyPath, pubKey)
 		if err != nil {
 			return err
@@ -257,6 +260,21 @@ func (d *Driver) Up(ctx context.Context, names []string, opts UpOptions) error {
 
 		if err := d.launchQEMUProcess(ctx, name, spec, boxMeta, ms, swCli); err != nil {
 			return err
+		}
+
+		if !sshWait {
+			serialDesc := ms.SerialLog
+			if ms.SerialSocket != "" {
+				serialDesc = ms.SerialSocket
+			}
+			d.Logf("==> %s: Machine booted (ssh.wait=false, serial=%s, %s)", name, serialDesc, ms.Accel)
+			if !ms.Provisioned && len(spec.Provision) == 0 {
+				ms.Provisioned = true
+				if err := d.Store.SaveMachine(ms); err != nil {
+					return err
+				}
+			}
+			continue
 		}
 
 		d.Logf("==> %s: Waiting for machine to boot. This may take a few minutes...", name)
@@ -269,8 +287,8 @@ func (d *Driver) Up(ctx context.Context, names []string, opts UpOptions) error {
 		}
 		d.Logf("==> %s: Machine booted and ready! (127.0.0.1:%d -> :22, %s)", name, ms.SSHPort, ms.Accel)
 
-		if boxMeta.OSFamily == "openbsd" && len(spec.NICs) > 0 {
-			if err := d.configureOpenBSDGuestNICs(ctx, target, spec); err != nil {
+		if NeedsPostBootGuestNet(boxMeta.OSFamily, boxMeta.VagrantBox, spec) {
+			if err := d.configureGuestNetwork(ctx, target, boxMeta.OSFamily, spec); err != nil {
 				return err
 			}
 		}
@@ -367,6 +385,9 @@ func (d *Driver) Halt(ctx context.Context, names []string, force bool) error {
 		}
 
 		_ = os.Remove(ms.QMPSocket)
+		if ms.SerialSocket != "" {
+			_ = os.Remove(ms.SerialSocket)
+		}
 		ms.PID = 0
 		if err := d.Store.SaveMachine(ms); err != nil {
 			return err
@@ -451,7 +472,7 @@ func (d *Driver) SnapshotSave(ctx context.Context, name, snapName string) error 
 	return d.Store.SaveMachine(ms)
 }
 
-// SnapshotRestore reverts a machine to snapName (`loadvm` in <300ms when live QMP; disk snapshot revert otherwise).
+// SnapshotRestore reverts a machine to snapName (`loadvm` in under 300ms when live QMP; disk snapshot revert otherwise).
 func (d *Driver) SnapshotRestore(ctx context.Context, name, snapName string) error {
 	ms, err := d.Store.LoadMachine(name)
 	if err != nil || ms == nil || state.InspectMachineStatus(ms) == state.StatusNotCreated {
@@ -603,18 +624,33 @@ func (d *Driver) CollectStats(ctx context.Context, names []string, resetSwitch b
 	return out, nil
 }
 
-// TargetFor builds a provision.Target for an active MachineState.
+// TargetFor builds a provision.Target for an active MachineState, wiring Vagrant bootstrap key fallback when insert_key is enabled.
 func (d *Driver) TargetFor(ms *state.MachineState, spec config.MachineSpec) provision.Target {
 	forwardAgent := spec.SSH != nil && spec.SSH.ForwardAgent
+	insertKey := spec.SSH == nil || spec.SSH.InsertKey == nil || *spec.SSH.InsertKey
+	authRoot := spec.SSH == nil || spec.SSH.AuthorizeRoot == nil || *spec.SSH.AuthorizeRoot
+
+	var desiredPub string
+	var bootstrapKeys []string
+	if insertKey && strings.TrimSpace(ms.SSHKeyPath) != "" {
+		if rawPub, err := os.ReadFile(ms.SSHKeyPath + ".pub"); err == nil {
+			desiredPub = strings.TrimSpace(string(rawPub))
+		}
+		bootstrapKeys = d.Boxes.BootstrapKeyPaths()
+	}
+
 	return provision.Target{
-		MachineName:  ms.Name,
-		Host:         ms.SSHHost,
-		Port:         ms.SSHPort,
-		User:         ms.SSHUser,
-		KeyPath:      ms.SSHKeyPath,
-		ForwardAgent: forwardAgent,
-		SSHBin:       d.SSHBin,
-		RsyncBin:     d.RsyncBin,
+		MachineName:   ms.Name,
+		Host:          ms.SSHHost,
+		Port:          ms.SSHPort,
+		User:          ms.SSHUser,
+		KeyPath:       ms.SSHKeyPath,
+		BootstrapKeys: bootstrapKeys,
+		DesiredPubKey: desiredPub,
+		AuthorizeRoot: authRoot,
+		ForwardAgent:  forwardAgent,
+		SSHBin:        d.SSHBin,
+		RsyncBin:      d.RsyncBin,
 	}
 }
 
@@ -631,6 +667,9 @@ func (d *Driver) prepareMachineArtifacts(
 	if err := os.MkdirAll(mdir, 0o755); err != nil {
 		return nil, err
 	}
+
+	_, defaultMach, _, _ := ResolveAccelAndCPU(spec.Arch, spec.CPUModel, d.Host)
+	diskBus, machineType, mgmtNICModel, serialMode, _ := ResolveMachineHardware(spec, boxMeta, defaultMach)
 
 	overlayPath := filepath.Join(mdir, "disk.qcow2")
 	if !fileExists(overlayPath) {
@@ -680,13 +719,18 @@ func (d *Driver) prepareMachineArtifacts(
 	}
 
 	var seedISO string
-	if boxMeta.OSFamily != "openbsd" {
+	if NeedsSeedISO(boxMeta.OSFamily, boxMeta.VagrantBox) {
 		seedISO = filepath.Join(mdir, "cidata.iso")
 		mgmtMAC := config.DeterministicMAC(d.Cfg.Name, name, 99)
 		seed := BuildLinuxSeed(name, spec, mgmtMAC, pubKey)
 		if err := iso9660.WriteNoCloud(seedISO, seed); err != nil {
 			return nil, fmt.Errorf("qemu: write NoCloud cidata.iso: %w", err)
 		}
+	}
+
+	var serialSocket string
+	if serialMode == "socket" {
+		serialSocket = filepath.Join(mdir, "serial.sock")
 	}
 
 	preferredPort := 0
@@ -741,7 +785,13 @@ func (d *Driver) prepareMachineArtifacts(
 		ProjectDir:     d.Cfg.ProjectDir,
 		Box:            boxMeta.Name,
 		Arch:           spec.Arch,
+		OSFamily:       boxMeta.OSFamily,
 		Firmware:       fwMode,
+		DiskBus:        diskBus,
+		MachineType:    machineType,
+		MgmtNICModel:   mgmtNICModel,
+		SerialMode:     serialMode,
+		SerialSocket:   serialSocket,
 		QMPSocket:      filepath.Join(mdir, "qmp.sock"),
 		SerialLog:      filepath.Join(mdir, "serial.log"),
 		OverlayDisk:    overlayPath,
@@ -769,10 +819,18 @@ func (d *Driver) launchQEMUProcess(
 	ms *state.MachineState,
 	swCli *l2switch.ControlClient,
 ) error {
-	qemuBin, machineType, accel, cpuModel := ResolveAccelAndCPU(spec.Arch, spec.CPUModel, d.Host)
+	qemuBin, defaultMach, accel, cpuModel := ResolveAccelAndCPU(spec.Arch, spec.CPUModel, d.Host)
+	diskBus, machineType, mgmtNICModel, serialMode, _ := ResolveMachineHardware(spec, boxMeta, defaultMach)
 	ms.Accel = accel
+	ms.DiskBus = diskBus
+	ms.MachineType = machineType
+	ms.MgmtNICModel = mgmtNICModel
+	ms.SerialMode = serialMode
 
 	_ = os.Remove(ms.QMPSocket)
+	if ms.SerialSocket != "" {
+		_ = os.Remove(ms.SerialSocket)
+	}
 
 	cacheOpt := "cache=writeback,aio=threads"
 	switch spec.IOMode {
@@ -795,8 +853,19 @@ func (d *Driver) launchQEMUProcess(
 		"-m", strconv.Itoa(spec.Memory),
 		"-display", "none",
 		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", ms.QMPSocket),
-		"-serial", fmt.Sprintf("file:%s", ms.SerialLog),
-		"-device", "virtio-rng-pci",
+	}
+
+	if serialMode == "socket" && ms.SerialSocket != "" {
+		args = append(args,
+			"-chardev", fmt.Sprintf("socket,id=charserial0,path=%s,server=on,wait=off,logfile=%s,logappend=on", ms.SerialSocket, ms.SerialLog),
+			"-serial", "chardev:charserial0",
+		)
+	} else {
+		args = append(args, "-serial", fmt.Sprintf("file:%s", ms.SerialLog))
+	}
+
+	if boxMeta.OSFamily != "plan9" {
+		args = append(args, "-device", "virtio-rng-pci")
 	}
 
 	if ms.Firmware == "uefi" {
@@ -807,35 +876,9 @@ func (d *Driver) launchQEMUProcess(
 		}
 	}
 
-	args = append(args,
-		"-drive", fmt.Sprintf("file=%s,if=none,id=drive0,format=qcow2,%s,discard=unmap", ms.OverlayDisk, cacheOpt),
-		"-device", "virtio-blk-pci,drive=drive0,bootindex=1",
-	)
+	args = append(args, BuildStorageArgs(ms.OverlayDisk, diskBus, cacheOpt, spec.Disks, ms.ExtraDisks, ms.SeedISO)...)
 
-	for i, dk := range spec.Disks {
-		dp := ms.ExtraDisks[dk.Name]
-		id := fmt.Sprintf("extra%d", i)
-		args = append(args, "-drive", fmt.Sprintf("file=%s,if=none,id=%s,format=%s,%s", dp, id, dk.Format, cacheOpt))
-		switch dk.Bus {
-		case "nvme":
-			serial := dk.Serial
-			if serial == "" {
-				serial = fmt.Sprintf("GORGON%d", i+1)
-			}
-			args = append(args, "-device", fmt.Sprintf("nvme,drive=%s,serial=%s", id, serial))
-		default:
-			args = append(args, "-device", fmt.Sprintf("virtio-blk-pci,drive=%s", id))
-		}
-	}
-
-	if ms.SeedISO != "" {
-		args = append(args,
-			"-drive", fmt.Sprintf("file=%s,if=none,id=cidata0,format=raw,readonly=on", ms.SeedISO),
-			"-device", "virtio-blk-pci,drive=cidata0",
-		)
-	}
-
-	// Management NIC (eth0 / vio0): QEMU user-mode SLIRP with loopback SSH and explicit forwarded ports.
+	// Management NIC (eth0 / vio0 / vtnet0 / em0): QEMU user-mode SLIRP with loopback SSH and explicit forwarded ports.
 	var netUser strings.Builder
 	netUser.WriteString("user,id=mgmt0")
 	for _, pf := range ms.ForwardedPorts {
@@ -846,18 +889,22 @@ func (d *Driver) launchQEMUProcess(
 	mgmtMAC := config.DeterministicMAC(d.Cfg.Name, name, 99)
 	args = append(args,
 		"-netdev", netUser.String(),
-		"-device", fmt.Sprintf("virtio-net-pci,netdev=mgmt0,mac=%s", mgmtMAC),
+		"-device", fmt.Sprintf("%s,netdev=mgmt0,mac=%s", mgmtNICModel, mgmtMAC),
 	)
 
 	// Isolated L2 switch (or optional Linux bridge) NICs.
 	for i, nic := range spec.NICs {
 		nw := d.Cfg.Networks[nic.Network]
 		netID := fmt.Sprintf("labnet%d", i+1)
+		nicModel := nic.Model
+		if nicModel == "" || nicModel == "auto" {
+			nicModel = mgmtNICModel
+		}
 		switch nw.Mode {
 		case "bridge":
 			args = append(args,
 				"-netdev", fmt.Sprintf("bridge,id=%s,br=%s", netID, nw.Bridge),
-				"-device", fmt.Sprintf("%s,netdev=%s,mac=%s", nic.Model, netID, nic.MAC),
+				"-device", fmt.Sprintf("%s,netdev=%s,mac=%s", nicModel, netID, nic.MAC),
 			)
 		default:
 			if swCli == nil {
@@ -871,8 +918,8 @@ func (d *Driver) launchQEMUProcess(
 			if err != nil {
 				return err
 			}
-			devOpts := fmt.Sprintf("%s,netdev=%s,mac=%s", nic.Model, netID, nic.MAC)
-			if nic.Model == "virtio-net-pci" && nic.MTU > 1500 {
+			devOpts := fmt.Sprintf("%s,netdev=%s,mac=%s", nicModel, netID, nic.MAC)
+			if nicModel == "virtio-net-pci" && nic.MTU > 1500 {
 				devOpts += fmt.Sprintf(",host_mtu=%d", nic.MTU)
 			}
 			args = append(args,
@@ -882,7 +929,7 @@ func (d *Driver) launchQEMUProcess(
 		}
 	}
 
-	// Optional rootless 9p synced folders for Linux guests.
+	// Optional rootless 9p synced folders for guests supporting VirtFS.
 	if boxMeta.OSFamily != "openbsd" {
 		for i, sf := range spec.SyncedFolders {
 			if sf.Disabled || sf.Type != "9p" {
@@ -901,7 +948,8 @@ func (d *Driver) launchQEMUProcess(
 
 	args = append(args, spec.ExtraQEMUArgs...)
 
-	d.Logf("==> %s: Booting %s (%d vCPUs, %d MiB RAM, accel=%s)...", name, qemuBin, spec.CPUs, spec.Memory, accel)
+	d.Logf("==> %s: Booting %s (%d vCPUs, %d MiB RAM, accel=%s, bus=%s)...",
+		name, qemuBin, spec.CPUs, spec.Memory, accel, diskBus)
 	qLogPath := filepath.Join(d.Store.MachineDir(name), "qemu.log")
 	qLog, err := os.OpenFile(qLogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -933,11 +981,14 @@ func (d *Driver) launchQEMUProcess(
 	return d.Store.SaveMachine(ms)
 }
 
-func (d *Driver) configureOpenBSDGuestNICs(ctx context.Context, target provision.Target, spec config.MachineSpec) error {
-	script := BuildOpenBSDNetworkScript(spec)
+func (d *Driver) configureGuestNetwork(ctx context.Context, target provision.Target, osFamily string, spec config.MachineSpec) error {
+	script := BuildGuestNetworkScript(osFamily, spec)
+	if strings.TrimSpace(script) == "" {
+		return nil
+	}
 	tBool := true
 	return provision.RunShell(ctx, target, d.Cfg.ProjectDir, config.ProvisionSpec{
-		Name:       "openbsd-network",
+		Name:       "guest-network",
 		Type:       "shell",
 		Privileged: &tBool,
 		Inline:     script,

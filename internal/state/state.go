@@ -58,7 +58,13 @@ type MachineState struct {
 	DotfileDir     string               `json:"dotfile_dir"`
 	Box            string               `json:"box"`
 	Arch           string               `json:"arch"`
+	OSFamily       string               `json:"os_family,omitempty"`
 	Firmware       string               `json:"firmware"`
+	DiskBus        string               `json:"disk_bus,omitempty"`
+	MachineType    string               `json:"machine_type,omitempty"`
+	MgmtNICModel   string               `json:"mgmt_nic_model,omitempty"`
+	SerialMode     string               `json:"serial_mode,omitempty"`
+	SerialSocket   string               `json:"serial_socket,omitempty"`
 	Accel          string               `json:"accel"`
 	PID            int                  `json:"pid"`
 	QMPSocket      string               `json:"qmp_socket"`

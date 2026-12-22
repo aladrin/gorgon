@@ -8,13 +8,17 @@ import (
 	"github.com/aladrin/gorgon/internal/config"
 )
 
-// CatalogEntry describes a built-in vendor-direct OS image recipe.
+// CatalogEntry describes a built-in vendor-direct or Vagrant-registry OS image recipe.
 type CatalogEntry struct {
 	Name          string `json:"name"`
 	Arch          string `json:"arch"`
 	OSFamily      string `json:"os_family"`
-	Format        string `json:"format"` // "qcow2" or "openbsd-autoinstall"
+	Format        string `json:"format"` // "qcow2", "openbsd-autoinstall", "vagrant-box", "vagrant-cloud"
 	Firmware      string `json:"firmware"`
+	DiskBus       string `json:"disk_bus,omitempty"`
+	NICModel      string `json:"nic_model,omitempty"`
+	MachineType   string `json:"machine_type,omitempty"`
+	Provider      string `json:"provider,omitempty"`
 	URL           string `json:"url"`
 	ChecksumURL   string `json:"checksum_url,omitempty"`
 	SHA256        string `json:"sha256,omitempty"`
@@ -23,19 +27,32 @@ type CatalogEntry struct {
 }
 
 var aliasMap = map[string]string{
-	"bento/rockylinux-9": "rockylinux/9",
-	"rocky/9":            "rockylinux/9",
-	"generic/rocky9":     "rockylinux/9",
-	"debian/12":          "debian/bookworm64",
-	"generic/debian12":   "debian/bookworm64",
-	"debian/12-arm64":    "debian/bookworm-arm64",
-	"ubuntu/24.04":       "ubuntu/noble64",
-	"generic/ubuntu2404": "ubuntu/noble64",
-	"generic/openbsd8":   "openbsd/8.0",
-	"openbsd/8":          "openbsd/8.0",
+	"bento/rockylinux-9":       "rockylinux/9",
+	"rocky/9":                  "rockylinux/9",
+	"generic/rocky9":           "rockylinux/9",
+	"alma/9":                   "almalinux/9",
+	"bento/almalinux-9":        "almalinux/9",
+	"centos/9-stream":          "centos/stream9",
+	"debian/12":                "debian/bookworm64",
+	"generic/debian12":         "debian/bookworm64",
+	"bento/debian-12":          "debian/bookworm64",
+	"debian/12-arm64":          "debian/bookworm-arm64",
+	"debian/13":                "debian/trixie64",
+	"generic/debian13":         "debian/trixie64",
+	"debian/13-arm64":          "debian/trixie-arm64",
+	"ubuntu/24.04":             "ubuntu/noble64",
+	"bento/ubuntu-24.04":       "ubuntu/noble64",
+	"generic/ubuntu2404":       "ubuntu/noble64",
+	"ubuntu/24.04-arm64":       "ubuntu/noble-arm64",
+	"bento/ubuntu-24.04-arm64": "ubuntu/noble-arm64",
+	"opensuse/leap":            "opensuse/leap-15.6",
+	"bento/opensuse-leap-15.6": "opensuse/leap-15.6",
+	"arch/cloud":               "archlinux/cloud",
+	"generic/openbsd8":         "openbsd/8.0",
+	"openbsd/8":                "openbsd/8.0",
 }
 
-// CanonicalName maps legacy Vagrant box aliases (such as bento/rockylinux-9) to vendor-direct names.
+// CanonicalName maps legacy Vagrant box aliases (such as bento/rockylinux-9) to canonical names.
 func CanonicalName(name string) string {
 	trimmed := strings.TrimSpace(name)
 	if mapped, ok := aliasMap[strings.ToLower(trimmed)]; ok {
@@ -71,6 +88,42 @@ func BuiltinCatalog() []CatalogEntry {
 			ChecksumURL: "https://dl.rockylinux.org/pub/rocky/9/images/aarch64/Rocky-9-GenericCloud-Base.latest.aarch64.qcow2.CHECKSUM",
 		},
 		{
+			Name:        "almalinux/9",
+			Arch:        "amd64",
+			OSFamily:    "el",
+			Format:      "qcow2",
+			Firmware:    "bios",
+			URL:         "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2",
+			ChecksumURL: "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/CHECKSUM",
+		},
+		{
+			Name:        "almalinux/9",
+			Arch:        "arm64",
+			OSFamily:    "el",
+			Format:      "qcow2",
+			Firmware:    "uefi",
+			URL:         "https://repo.almalinux.org/almalinux/9/cloud/aarch64/images/AlmaLinux-9-GenericCloud-latest.aarch64.qcow2",
+			ChecksumURL: "https://repo.almalinux.org/almalinux/9/cloud/aarch64/images/CHECKSUM",
+		},
+		{
+			Name:        "centos/stream9",
+			Arch:        "amd64",
+			OSFamily:    "el",
+			Format:      "qcow2",
+			Firmware:    "bios",
+			URL:         "https://cloud.centos.org/centos/9-stream/x86_64/images/CentOS-Stream-GenericCloud-9-latest.x86_64.qcow2",
+			ChecksumURL: "https://cloud.centos.org/centos/9-stream/x86_64/images/CentOS-Stream-GenericCloud-9-latest.x86_64.qcow2.SHA256SUM",
+		},
+		{
+			Name:        "centos/stream9",
+			Arch:        "arm64",
+			OSFamily:    "el",
+			Format:      "qcow2",
+			Firmware:    "uefi",
+			URL:         "https://cloud.centos.org/centos/9-stream/aarch64/images/CentOS-Stream-GenericCloud-9-latest.aarch64.qcow2",
+			ChecksumURL: "https://cloud.centos.org/centos/9-stream/aarch64/images/CentOS-Stream-GenericCloud-9-latest.aarch64.qcow2.SHA256SUM",
+		},
+		{
 			Name:        "debian/bookworm64",
 			Arch:        "amd64",
 			OSFamily:    "debian",
@@ -89,6 +142,24 @@ func BuiltinCatalog() []CatalogEntry {
 			ChecksumURL: "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS",
 		},
 		{
+			Name:        "debian/trixie64",
+			Arch:        "amd64",
+			OSFamily:    "debian",
+			Format:      "qcow2",
+			Firmware:    "bios",
+			URL:         "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
+			ChecksumURL: "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
+		},
+		{
+			Name:        "debian/trixie-arm64",
+			Arch:        "arm64",
+			OSFamily:    "debian",
+			Format:      "qcow2",
+			Firmware:    "uefi",
+			URL:         "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2",
+			ChecksumURL: "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
+		},
+		{
 			Name:        "ubuntu/noble64",
 			Arch:        "amd64",
 			OSFamily:    "debian",
@@ -105,6 +176,42 @@ func BuiltinCatalog() []CatalogEntry {
 			Firmware:    "uefi",
 			URL:         "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img",
 			ChecksumURL: "https://cloud-images.ubuntu.com/noble/current/SHA256SUMS",
+		},
+		{
+			Name:        "opensuse/leap-15.6",
+			Arch:        "amd64",
+			OSFamily:    "suse",
+			Format:      "qcow2",
+			Firmware:    "bios",
+			URL:         "https://download.opensuse.org/distribution/leap/15.6/appliances/openSUSE-Leap-15.6-Minimal-VM.x86_64-Cloud.qcow2",
+			ChecksumURL: "https://download.opensuse.org/distribution/leap/15.6/appliances/openSUSE-Leap-15.6-Minimal-VM.x86_64-Cloud.qcow2.sha256",
+		},
+		{
+			Name:        "opensuse/leap-15.6",
+			Arch:        "arm64",
+			OSFamily:    "suse",
+			Format:      "qcow2",
+			Firmware:    "uefi",
+			URL:         "https://download.opensuse.org/ports/aarch64/distribution/leap/15.6/appliances/openSUSE-Leap-15.6-Minimal-VM.aarch64-Cloud.qcow2",
+			ChecksumURL: "https://download.opensuse.org/ports/aarch64/distribution/leap/15.6/appliances/openSUSE-Leap-15.6-Minimal-VM.aarch64-Cloud.qcow2.sha256",
+		},
+		{
+			Name:        "archlinux/cloud",
+			Arch:        "amd64",
+			OSFamily:    "arch",
+			Format:      "qcow2",
+			Firmware:    "bios",
+			URL:         "https://fastly.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2",
+			ChecksumURL: "https://fastly.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2.SHA256",
+		},
+		{
+			Name:        "freebsd/14.2-zfs",
+			Arch:        "amd64",
+			OSFamily:    "freebsd",
+			Format:      "qcow2",
+			Firmware:    "bios",
+			URL:         "https://download.freebsd.org/releases/VM-IMAGES/14.2-RELEASE/amd64/Latest/FreeBSD-14.2-RELEASE-amd64-BASIC-CLOUDINIT-zfs.qcow2.xz",
+			ChecksumURL: "https://download.freebsd.org/releases/VM-IMAGES/14.2-RELEASE/amd64/Latest/CHECKSUM.SHA256",
 		},
 		{
 			Name:          "openbsd/8.0",
@@ -172,17 +279,23 @@ func mergeCustomSpec(base CatalogEntry, name, arch string, spec config.BoxSpec) 
 		out.SignifySigURL = strings.TrimSpace(spec.SignifySigURL)
 	}
 	if strings.TrimSpace(spec.OSFamily) != "" {
-		out.OSFamily = strings.TrimSpace(spec.OSFamily)
+		out.OSFamily = strings.ToLower(strings.TrimSpace(spec.OSFamily))
 	} else if out.OSFamily == "" {
-		out.OSFamily = inferOSFamily(name)
+		out.OSFamily = InferOSFamily(name)
 	}
 	if strings.TrimSpace(spec.Format) != "" {
 		out.Format = strings.TrimSpace(spec.Format)
 	} else if out.Format == "" {
-		out.Format = "qcow2"
+		if strings.HasPrefix(out.URL, "vagrant://") {
+			out.Format = "vagrant-cloud"
+		} else if strings.HasSuffix(strings.ToLower(out.URL), ".box") {
+			out.Format = "vagrant-box"
+		} else {
+			out.Format = "qcow2"
+		}
 	}
 	if strings.TrimSpace(spec.Firmware) != "" {
-		out.Firmware = strings.TrimSpace(spec.Firmware)
+		out.Firmware = strings.ToLower(strings.TrimSpace(spec.Firmware))
 	} else if out.Firmware == "" {
 		if out.Arch == "arm64" {
 			out.Firmware = "uefi"
@@ -190,19 +303,66 @@ func mergeCustomSpec(base CatalogEntry, name, arch string, spec config.BoxSpec) 
 			out.Firmware = "bios"
 		}
 	}
+	if strings.TrimSpace(spec.DiskBus) != "" {
+		out.DiskBus = strings.ToLower(strings.TrimSpace(spec.DiskBus))
+	}
+	if strings.TrimSpace(spec.NICModel) != "" {
+		out.NICModel = strings.ToLower(strings.TrimSpace(spec.NICModel))
+	}
+	if strings.TrimSpace(spec.MachineType) != "" {
+		out.MachineType = strings.ToLower(strings.TrimSpace(spec.MachineType))
+	}
+	if strings.TrimSpace(spec.Provider) != "" {
+		out.Provider = strings.ToLower(strings.TrimSpace(spec.Provider))
+	}
 	return out
 }
 
-func inferOSFamily(name string) string {
+// InferOSFamily classifies a box name across BSD, illumos, Solaris, Plan 9, and Linux families.
+func InferOSFamily(name string) string {
 	lower := strings.ToLower(name)
 	switch {
 	case strings.Contains(lower, "openbsd"):
 		return "openbsd"
-	case strings.Contains(lower, "rocky") || strings.Contains(lower, "alma") || strings.Contains(lower, "el9") || strings.Contains(lower, "rhel"):
+	case strings.Contains(lower, "dragonfly"):
+		return "dragonfly"
+	case strings.Contains(lower, "freebsd"):
+		return "freebsd"
+	case strings.Contains(lower, "netbsd"):
+		return "netbsd"
+	case strings.Contains(lower, "openindiana") || strings.Contains(lower, "omnios") ||
+		strings.Contains(lower, "tribblix") || strings.Contains(lower, "smartos") ||
+		strings.Contains(lower, "illumos") || strings.Contains(lower, "dilos"):
+		return "illumos"
+	case strings.Contains(lower, "solaris"):
+		return "solaris"
+	case strings.Contains(lower, "9front") || strings.Contains(lower, "plan9"):
+		return "plan9"
+	case strings.Contains(lower, "sles") || strings.Contains(lower, "opensuse") ||
+		strings.Contains(lower, "suse") || strings.Contains(lower, "leap") ||
+		strings.Contains(lower, "tumbleweed"):
+		return "suse"
+	case strings.Contains(lower, "arch"):
+		return "arch"
+	case strings.Contains(lower, "alpine"):
+		return "alpine"
+	case strings.Contains(lower, "gentoo"):
+		return "gentoo"
+	case strings.Contains(lower, "rocky") || strings.Contains(lower, "alma") ||
+		strings.Contains(lower, "centos") || strings.Contains(lower, "fedora") ||
+		strings.Contains(lower, "oracle") || strings.Contains(lower, "amazonlinux") ||
+		strings.Contains(lower, "el8") || strings.Contains(lower, "el9") || strings.Contains(lower, "rhel"):
 		return "el"
-	case strings.Contains(lower, "debian") || strings.Contains(lower, "ubuntu"):
+	case strings.Contains(lower, "debian") || strings.Contains(lower, "ubuntu") ||
+		strings.Contains(lower, "bookworm") || strings.Contains(lower, "trixie") ||
+		strings.Contains(lower, "bullseye") || strings.Contains(lower, "noble") ||
+		strings.Contains(lower, "jammy"):
 		return "debian"
 	default:
 		return "linux"
 	}
+}
+
+func inferOSFamily(name string) string {
+	return InferOSFamily(name)
 }

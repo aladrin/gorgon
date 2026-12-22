@@ -1,6 +1,9 @@
 package box
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -10,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -39,6 +43,12 @@ func TestLookupChecksumBSDAndGNUFormats(t *testing.T) {
 	algo, got, err = LookupChecksum([]byte(gnuManifest), "debian-12-genericcloud-amd64.qcow2")
 	if err != nil || algo != "sha512" || got != hex512 {
 		t.Fatalf("GNU LookupChecksum: algo=%s got=%s err=%v", algo, got, err)
+	}
+
+	sidecarManifest := hex256 + "\n"
+	algo, got, err = LookupChecksum([]byte(sidecarManifest), "openSUSE-Leap-15.6.qcow2")
+	if err != nil || algo != "sha256" || got != hex256 {
+		t.Fatalf("bare sidecar LookupChecksum: algo=%s got=%s err=%v", algo, got, err)
 	}
 }
 
@@ -184,5 +194,136 @@ func TestManagerEnsureDownloadRangeResumeVerifyAndKeygen(t *testing.T) {
 		!strings.Contains(installConf, "Set name(s) = done") ||
 		!strings.Contains(installConf, "Change the default console to com0 = yes") {
 		t.Fatalf("unexpected OpenBSD install.conf:\n%s", installConf)
+	}
+}
+
+func TestImportVagrantBoxLibvirtAndVirtualBoxOVF(t *testing.T) {
+	t.Parallel()
+
+	if _, err := exec.LookPath("qemu-img"); err != nil {
+		t.Skip("qemu-img not installed")
+	}
+
+	tmp := t.TempDir()
+	mgr := NewManager(filepath.Join(tmp, "boxes"), filepath.Join(tmp, "keys"), nil)
+
+	// 1. Build a libvirt .box tarball with robox-style Vagrantfile (disk_bus = "scsi" -> lsi).
+	fbsdQCOW := filepath.Join(tmp, "fbsd.qcow2")
+	if out, err := exec.Command("qemu-img", "create", "-f", "qcow2", fbsdQCOW, "64M").CombinedOutput(); err != nil {
+		t.Fatalf("qemu-img create qcow2: %v (%s)", err, string(out))
+	}
+	qcowBytes, err := os.ReadFile(fbsdQCOW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libvirtBoxPath := filepath.Join(tmp, "freebsd14.box")
+	writeTarGz(t, libvirtBoxPath, map[string][]byte{
+		"metadata.json": []byte(`{"provider":"libvirt","format":"qcow2"}`),
+		"Vagrantfile":   []byte("Vagrant.configure(2) do |c|\n  c.vm.provider :libvirt do |v|\n    v.disk_bus = \"scsi\"\n  end\nend\n"),
+		"box.img":       qcowBytes,
+	})
+
+	fbsdMeta, err := mgr.AddFileWithOptions(context.Background(), libvirtBoxPath, ImportOptions{
+		Name: "generic/freebsd14",
+		Arch: "amd64",
+	})
+	if err != nil {
+		t.Fatalf("AddFileWithOptions(libvirt .box): %v", err)
+	}
+	if !fbsdMeta.VagrantBox || fbsdMeta.OSFamily != "freebsd" || fbsdMeta.DiskBus != "lsi" {
+		t.Fatalf("unexpected FreeBSD box metadata: %+v", fbsdMeta)
+	}
+
+	// 2. Build a VirtualBox .box tarball (OVF AHCI + 82540EM + VMDK) and serve via mock HCP Vagrant API v2.
+	slesVMDK := filepath.Join(tmp, "sles15-disk001.vmdk")
+	if out, err := exec.Command("qemu-img", "create", "-f", "vmdk", slesVMDK, "64M").CombinedOutput(); err != nil {
+		t.Fatalf("qemu-img create vmdk: %v (%s)", err, string(out))
+	}
+	vmdkBytes, err := os.ReadFile(slesVMDK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ovfXML := `<?xml version="1.0"?>
+<Envelope xmlns="http://schemas.dmtf.org/ovf/envelope/1" xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1">
+  <References>
+    <File ovf:href="sles15-disk001.vmdk" ovf:id="file1"/>
+  </References>
+  <VirtualSystem ovf:id="sles15">
+    <Machine xmlns="http://www.virtualbox.org/ovf/machine">
+      <Hardware>
+        <Network><Adapter slot="0" enabled="true" type="82540EM"/></Network>
+        <StorageControllers><StorageController name="SATA" type="AHCI"/></StorageControllers>
+      </Hardware>
+    </Machine>
+  </VirtualSystem>
+</Envelope>`
+
+	vboxBoxPath := filepath.Join(tmp, "sles15.box")
+	writeTarGz(t, vboxBoxPath, map[string][]byte{
+		"metadata.json":       []byte(`{"provider":"virtualbox"}`),
+		"box.ovf":             []byte(ovfXML),
+		"sles15-disk001.vmdk": vmdkBytes,
+	})
+	boxBytes, err := os.ReadFile(vboxBoxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxSum := sha256.Sum256(boxBytes)
+	boxHex := hex.EncodeToString(boxSum[:])
+
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v2/vagrant/cion/sles15_minimal", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"tag":"cion/sles15_minimal","versions":[{"version":"1.0.0","status":"active","providers":[{"name":"virtualbox","download_url":"%s/dl/sles15.box","checksum_type":"sha256","checksum":"%s"}]}]}`,
+			srv.URL, boxHex)
+	})
+	mux.HandleFunc("/dl/sles15.box", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(boxBytes)
+	})
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+
+	mgr.VagrantAPIBase = srv.URL
+	slesMeta, err := mgr.AddVagrantCloud(context.Background(), VagrantPullOptions{
+		Tag: "cion/sles15_minimal",
+	})
+	if err != nil {
+		t.Fatalf("AddVagrantCloud(virtualbox VMDK): %v", err)
+	}
+	if slesMeta.OSFamily != "suse" || slesMeta.DiskBus != "sata" || slesMeta.NICModel != "e1000" || slesMeta.VerifiedBy != "vagrantcloud-sha256" {
+		t.Fatalf("unexpected SLES converted metadata: %+v", slesMeta)
+	}
+	if ok, err := hasQCOW2Magic(slesMeta.DiskPath); err != nil || !ok {
+		t.Fatalf("expected converted qcow2 magic on %s (ok=%v err=%v)", slesMeta.DiskPath, ok, err)
+	}
+}
+
+func writeTarGz(t *testing.T, dst string, entries map[string][]byte) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, data := range entries {
+		if err := tw.WriteHeader(&tar.Header{
+			Name: name,
+			Mode: 0o644,
+			Size: int64(len(data)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

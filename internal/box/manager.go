@@ -3,6 +3,8 @@ package box
 import (
 	"bufio"
 	"bytes"
+	"compress/bzip2"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -33,30 +35,51 @@ var (
 	ErrChecksumMismatch = errors.New("box: image digest mismatch")
 	ErrBoxNotFound      = errors.New("box: cached box not found")
 
-	bsdSumRe = regexp.MustCompile(`^(SHA256|SHA512)\s+\(([^)]+)\)\s*=\s*([0-9a-fA-F]{64}|[0-9a-fA-F]{128})$`)
-	gnuSumRe = regexp.MustCompile(`^([0-9a-fA-F]{64}|[0-9a-fA-F]{128})\s+\*?([^\s/\\]+)$`)
+	bsdSumRe  = regexp.MustCompile(`^(SHA256|SHA512)\s+\(([^)]+)\)\s*=\s*([0-9a-fA-F]{64}|[0-9a-fA-F]{128})$`)
+	gnuSumRe  = regexp.MustCompile(`^([0-9a-fA-F]{64}|[0-9a-fA-F]{128})\s+\*?(\S+)$`)
+	bareSumRe = regexp.MustCompile(`^([0-9a-fA-F]{64}|[0-9a-fA-F]{128})$`)
 )
 
 // Metadata describes a cached golden base image inside $GORGON_HOME/boxes/<slug>/metadata.json.
 type Metadata struct {
-	Name       string    `json:"name"`
-	Arch       string    `json:"arch"`
-	OSFamily   string    `json:"os_family"`
-	Firmware   string    `json:"firmware"`
-	DiskPath   string    `json:"disk_path"`
-	SHA256     string    `json:"sha256"`
-	SourceURL  string    `json:"source_url,omitempty"`
-	VerifiedBy string    `json:"verified_by"`
-	CreatedAt  time.Time `json:"created_at"`
+	Name        string    `json:"name"`
+	Arch        string    `json:"arch"`
+	OSFamily    string    `json:"os_family"`
+	Firmware    string    `json:"firmware"`
+	DiskBus     string    `json:"disk_bus,omitempty"`
+	NICModel    string    `json:"nic_model,omitempty"`
+	MachineType string    `json:"machine_type,omitempty"`
+	VagrantBox  bool      `json:"vagrant_box,omitempty"`
+	Provider    string    `json:"provider,omitempty"`
+	DiskPath    string    `json:"disk_path"`
+	SHA256      string    `json:"sha256"`
+	SourceURL   string    `json:"source_url,omitempty"`
+	VerifiedBy  string    `json:"verified_by"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// ImportOptions configures local file or .box archive imports into $GORGON_HOME/boxes.
+type ImportOptions struct {
+	Name        string
+	Arch        string
+	OSFamily    string
+	Firmware    string
+	DiskBus     string
+	NICModel    string
+	MachineType string
+	VagrantBox  bool
+	SourceURL   string
+	VerifiedBy  string
 }
 
 // Manager manages golden qcow2 base images and SSH lab keypairs under $GORGON_HOME.
 type Manager struct {
-	BoxesDir   string
-	KeysDir    string
-	HTTPClient *http.Client
-	MaxRetries int
-	Logf       func(format string, args ...any)
+	BoxesDir       string
+	KeysDir        string
+	VagrantAPIBase string
+	HTTPClient     *http.Client
+	MaxRetries     int
+	Logf           func(format string, args ...any)
 }
 
 // NewManager creates a box Manager rooted at boxesDir and keysDir using an HTTP/1.1 streaming transport
@@ -79,9 +102,14 @@ func NewManager(boxesDir, keysDir string, logf func(string, ...any)) *Manager {
 		ResponseHeaderTimeout: 30 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+	apiBase := strings.TrimRight(strings.TrimSpace(os.Getenv("GORGON_VAGRANT_API")), "/")
+	if apiBase == "" {
+		apiBase = "https://vagrantcloud.com"
+	}
 	return &Manager{
-		BoxesDir: boxesDir,
-		KeysDir:  keysDir,
+		BoxesDir:       boxesDir,
+		KeysDir:        keysDir,
+		VagrantAPIBase: apiBase,
 		HTTPClient: &http.Client{
 			Transport: tr,
 		},
@@ -119,6 +147,46 @@ func (m *Manager) EnsureLabKeyPair() (privPath string, pubKey string, err error)
 		return "", "", err
 	}
 	return privPath, strings.TrimSpace(string(rawPub)), nil
+}
+
+// BootstrapKeyPaths returns available fallback SSH private keys (such as Vagrant insecure keys copied into $GORGON_HOME/keys)
+// used strictly on first boot of imported Vagrant boxes to rotate in $GORGON_HOME/keys/id_ed25519.pub.
+func (m *Manager) BootstrapKeyPaths() []string {
+	var candidates []string
+	if envKey := strings.TrimSpace(os.Getenv("GORGON_BOOTSTRAP_KEY")); envKey != "" {
+		candidates = append(candidates, envKey)
+	}
+	if entries, err := os.ReadDir(m.KeysDir); err == nil {
+		for _, ent := range entries {
+			name := ent.Name()
+			if ent.IsDir() || strings.HasSuffix(name, ".pub") || name == "id_ed25519" {
+				continue
+			}
+			if strings.HasPrefix(name, "vagrant_") || strings.HasPrefix(name, "bootstrap_") || strings.Contains(name, "insecure") {
+				candidates = append(candidates, filepath.Join(m.KeysDir, name))
+			}
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates,
+			filepath.Join(home, ".vagrant.d", "insecure_private_key"),
+			filepath.Join(home, ".vagrant.d", "insecure_private_keys", "vagrant.key.ed25519"),
+			filepath.Join(home, ".vagrant.d", "insecure_private_keys", "vagrant.key.rsa"),
+		)
+	}
+
+	var out []string
+	seen := make(map[string]bool, len(candidates))
+	for _, p := range candidates {
+		if seen[p] {
+			continue
+		}
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Size() > 0 {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // BoxSlug converts (name, arch) into a filesystem-safe directory name.
@@ -205,55 +273,14 @@ func (m *Manager) Remove(name, arch string) error {
 	return os.RemoveAll(filepath.Join(m.BoxesDir, BoxSlug(name, arch)))
 }
 
-// AddLocal imports an existing local qcow2 disk file into the box cache.
+// AddLocal imports an existing local disk or .box archive into the box cache.
 func (m *Manager) AddLocal(name, arch, osFamily, firmware, srcPath string) (*Metadata, error) {
-	canon := CanonicalName(name)
-	if strings.TrimSpace(arch) == "" {
-		arch = "amd64"
-	}
-	if strings.TrimSpace(osFamily) == "" {
-		osFamily = inferOSFamily(canon)
-	}
-	if strings.TrimSpace(firmware) == "" {
-		if arch == "arm64" {
-			firmware = "uefi"
-		} else {
-			firmware = "bios"
-		}
-	}
-
-	dir := filepath.Join(m.BoxesDir, BoxSlug(canon, arch))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	dstDisk := filepath.Join(dir, "box.qcow2")
-	tmpDisk := dstDisk + ".part"
-
-	digest, err := copyAndHashSHA256(srcPath, tmpDisk)
-	if err != nil {
-		_ = os.Remove(tmpDisk)
-		return nil, err
-	}
-	if err := os.Rename(tmpDisk, dstDisk); err != nil {
-		return nil, err
-	}
-
-	meta := &Metadata{
-		Name:       canon,
-		Arch:       arch,
-		OSFamily:   osFamily,
-		Firmware:   firmware,
-		DiskPath:   dstDisk,
-		SHA256:     digest,
-		SourceURL:  "file://" + srcPath,
-		VerifiedBy: "local-sha256",
-		CreatedAt:  time.Now().UTC(),
-	}
-	if err := writeMetadata(filepath.Join(dir, "metadata.json"), meta); err != nil {
-		return nil, err
-	}
-	m.Logf("==> box: Added local box '%s' (%s, sha256=%s)", canon, arch, digest[:12])
-	return meta, nil
+	return m.AddFileWithOptions(context.Background(), srcPath, ImportOptions{
+		Name:     name,
+		Arch:     arch,
+		OSFamily: osFamily,
+		Firmware: firmware,
+	})
 }
 
 // Ensure returns cached Metadata for (name, arch), downloading or baking from vendor upstream if missing.
@@ -279,13 +306,38 @@ func (m *Manager) Ensure(ctx context.Context, name, arch string, custom map[stri
 				return nil, fmt.Errorf("%w: %s got %s, want %s", ErrChecksumMismatch, localPath, got, entry.SHA256)
 			}
 		}
-		return m.AddLocal(entry.Name, entry.Arch, entry.OSFamily, entry.Firmware, localPath)
+		return m.AddFileWithOptions(ctx, localPath, ImportOptions{
+			Name:        entry.Name,
+			Arch:        entry.Arch,
+			OSFamily:    entry.OSFamily,
+			Firmware:    entry.Firmware,
+			DiskBus:     entry.DiskBus,
+			NICModel:    entry.NICModel,
+			MachineType: entry.MachineType,
+		})
 	}
 
-	if entry.Format == "openbsd-autoinstall" {
+	switch entry.Format {
+	case "openbsd-autoinstall":
 		return m.bakeOpenBSD(ctx, entry)
+	case "vagrant-cloud":
+		tag := strings.TrimPrefix(entry.URL, "vagrant://")
+		return m.AddVagrantCloud(ctx, VagrantPullOptions{
+			Tag:         tag,
+			AliasName:   entry.Name,
+			Arch:        entry.Arch,
+			Provider:    entry.Provider,
+			OSFamily:    entry.OSFamily,
+			Firmware:    entry.Firmware,
+			DiskBus:     entry.DiskBus,
+			NICModel:    entry.NICModel,
+			MachineType: entry.MachineType,
+		})
+	case "vagrant-box":
+		return m.pullRemoteVagrantBox(ctx, entry)
+	default:
+		return m.pullCloudQCOW2(ctx, entry)
 	}
-	return m.pullCloudQCOW2(ctx, entry)
 }
 
 func (m *Manager) pullCloudQCOW2(ctx context.Context, entry CatalogEntry) (*Metadata, error) {
@@ -324,11 +376,11 @@ func (m *Manager) pullCloudQCOW2(ctx context.Context, entry CatalogEntry) (*Meta
 	}
 
 	dstDisk := filepath.Join(dir, "box.qcow2")
-	tmpDisk := fmt.Sprintf("%s.part-%d", dstDisk, os.Getpid())
-	defer func() { _ = os.Remove(tmpDisk) }()
+	dlTmp := fmt.Sprintf("%s.dl-%d", dstDisk, os.Getpid())
+	defer func() { _ = os.Remove(dlTmp) }()
 
 	m.Logf("==> box: Downloading %s (%s) from %s...", entry.Name, entry.Arch, entry.URL)
-	sha256Hex, sha512Hex, err := m.downloadAndHash(ctx, entry.URL, tmpDisk)
+	sha256Hex, sha512Hex, err := m.downloadAndHash(ctx, entry.URL, dlTmp)
 	if err != nil {
 		return nil, err
 	}
@@ -344,19 +396,44 @@ func (m *Manager) pullCloudQCOW2(ctx context.Context, entry CatalogEntry) (*Meta
 		}
 	}
 
-	if err := os.Rename(tmpDisk, dstDisk); err != nil {
-		return nil, err
+	lowerBase := strings.ToLower(remoteBase)
+	finalDigest := sha256Hex
+	if strings.HasSuffix(lowerBase, ".xz") || strings.HasSuffix(lowerBase, ".gz") ||
+		strings.HasSuffix(lowerBase, ".bz2") || strings.HasSuffix(lowerBase, ".zst") {
+		rawTmp := fmt.Sprintf("%s.raw-%d", dstDisk, os.Getpid())
+		defer func() { _ = os.Remove(rawTmp) }()
+		if err := decompressSingleStream(ctx, dlTmp, rawTmp, lowerBase); err != nil {
+			return nil, err
+		}
+		_ = os.Remove(dlTmp)
+		convTmp := fmt.Sprintf("%s.part-%d", dstDisk, os.Getpid())
+		defer func() { _ = os.Remove(convTmp) }()
+		finalDigest, err = ensureQCOW2File(ctx, rawTmp, convTmp)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.Rename(convTmp, dstDisk); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := os.Rename(dlTmp, dstDisk); err != nil {
+			return nil, err
+		}
 	}
+
 	meta := &Metadata{
-		Name:       entry.Name,
-		Arch:       entry.Arch,
-		OSFamily:   entry.OSFamily,
-		Firmware:   entry.Firmware,
-		DiskPath:   dstDisk,
-		SHA256:     sha256Hex,
-		SourceURL:  entry.URL,
-		VerifiedBy: verifiedBy,
-		CreatedAt:  time.Now().UTC(),
+		Name:        entry.Name,
+		Arch:        entry.Arch,
+		OSFamily:    entry.OSFamily,
+		Firmware:    entry.Firmware,
+		DiskBus:     entry.DiskBus,
+		NICModel:    entry.NICModel,
+		MachineType: entry.MachineType,
+		DiskPath:    dstDisk,
+		SHA256:      finalDigest,
+		SourceURL:   entry.URL,
+		VerifiedBy:  verifiedBy,
+		CreatedAt:   time.Now().UTC(),
 	}
 	if err := writeMetadata(filepath.Join(dir, "metadata.json"), meta); err != nil {
 		return nil, err
@@ -365,31 +442,102 @@ func (m *Manager) pullCloudQCOW2(ctx context.Context, entry CatalogEntry) (*Meta
 	return meta, nil
 }
 
-// LookupChecksum extracts the expected sha256 or sha512 hex digest for targetFilename from BSD or GNU checksum manifests.
+func decompressSingleStream(ctx context.Context, srcPath, dstPath, lowerName string) error {
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if out != nil {
+			_ = out.Close()
+		}
+	}()
+
+	switch {
+	case strings.HasSuffix(lowerName, ".gz"):
+		gz, err := gzip.NewReader(in)
+		if err != nil {
+			return err
+		}
+		defer gz.Close()
+		if _, err := io.Copy(out, gz); err != nil {
+			return err
+		}
+	case strings.HasSuffix(lowerName, ".bz2"):
+		if _, err := io.Copy(out, bzip2.NewReader(in)); err != nil {
+			return err
+		}
+	case strings.HasSuffix(lowerName, ".xz"):
+		cmd := exec.CommandContext(ctx, "xz", "-dc", srcPath)
+		cmd.Stdout = out
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("box: xz -dc failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		}
+	case strings.HasSuffix(lowerName, ".zst"):
+		cmd := exec.CommandContext(ctx, "zstd", "-dc", srcPath)
+		cmd.Stdout = out
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("box: zstd -dc failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		}
+	default:
+		return fmt.Errorf("box: unsupported compressed stream %q", lowerName)
+	}
+
+	err = out.Close()
+	out = nil
+	return err
+}
+
+// LookupChecksum extracts the expected sha256 or sha512 hex digest for targetFilename from BSD, GNU, or single-hash sidecar manifests.
 func LookupChecksum(manifest []byte, targetFilename string) (algo string, hexDigest string, err error) {
 	sc := bufio.NewScanner(bytes.NewReader(manifest))
+	var bareCandidate string
+	nonEmptyLines := 0
+
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		nonEmptyLines++
 		if m := bsdSumRe.FindStringSubmatch(line); m != nil {
-			if m[2] == targetFilename {
+			if m[2] == targetFilename || path.Base(m[2]) == targetFilename {
 				return strings.ToLower(m[1]), strings.ToLower(m[3]), nil
 			}
 			continue
 		}
 		if m := gnuSumRe.FindStringSubmatch(line); m != nil {
-			if m[2] == targetFilename {
+			cand := strings.TrimPrefix(m[2], "./")
+			if cand == targetFilename || path.Base(cand) == targetFilename {
 				if len(m[1]) == 128 {
 					return "sha512", strings.ToLower(m[1]), nil
 				}
 				return "sha256", strings.ToLower(m[1]), nil
 			}
+			continue
+		}
+		if m := bareSumRe.FindStringSubmatch(line); m != nil {
+			bareCandidate = strings.ToLower(m[1])
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return "", "", err
+	}
+	if nonEmptyLines == 1 && bareCandidate != "" {
+		if len(bareCandidate) == 128 {
+			return "sha512", bareCandidate, nil
+		}
+		return "sha256", bareCandidate, nil
 	}
 	return "", "", fmt.Errorf("box: filename %q not found in checksum manifest", targetFilename)
 }
@@ -402,6 +550,7 @@ func (m *Manager) fetchSmallBytes(ctx context.Context, rawURL string) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("User-Agent", "Vagrant/2.4.3 (+gorgon)")
 	resp, err := m.HTTPClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -449,6 +598,7 @@ func (m *Manager) downloadAndHash(ctx context.Context, rawURL, dstPath string) (
 		if rErr != nil {
 			return "", "", rErr
 		}
+		req.Header.Set("User-Agent", "Vagrant/2.4.3 (+gorgon)")
 		if offset > 0 {
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 			m.Logf("==> box: Resuming download at byte %d (attempt %d/%d)...", offset, attempt+1, retries)

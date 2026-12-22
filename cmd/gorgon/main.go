@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/aladrin/gorgon"
 	"github.com/aladrin/gorgon/internal/box"
@@ -105,6 +107,8 @@ dispatch:
 		return cmdSSH(manifestFlag, subArgs, stdin, stdout, stderr)
 	case "ssh-config":
 		return cmdSSHConfig(manifestFlag, subArgs, stdout)
+	case "console":
+		return cmdConsole(ctx, manifestFlag, subArgs, stdin, stdout, stderr)
 	case "port":
 		return cmdPort(manifestFlag, subArgs, stdout)
 	case "rsync":
@@ -130,6 +134,7 @@ Vagrant-Compatible VM Commands:
   up [vm...]                 Start and provision virtual machines
   ssh [vm] [-c cmd]          Connect to a virtual machine via SSH
   ssh-config [vm...]         Output OpenSSH configuration for running machines
+  console [vm] [--log]       Attach to a guest serial console socket (detach with Ctrl+])
   provision [vm...]          Run configured file and shell provisioners
   halt [vm...] [-f]          Shut down running virtual machines
   reload [vm...]             Restart machines and apply updated gorgon.yaml settings
@@ -139,7 +144,7 @@ Vagrant-Compatible VM Commands:
   port [vm]                  Display guest => host forwarded port mappings
   rsync [vm...]              Synchronize rsync folders to running machines
   snapshot <subcommand>      Manage VM snapshots (save, restore, list, delete, push, pop)
-  box <subcommand>           Manage vendor-direct boxes (list, add, remove, catalog)
+  box <subcommand>           Manage boxes (list, add [--file|--vagrant], remove, catalog)
   validate                   Validate gorgon.yaml syntax, limits, and referenced paths
 
 Testbed Telemetry & Chaos Extensions:
@@ -231,7 +236,7 @@ cpus: 2
 memory: 1536
 
 synced_folders:
-  - disabled: true
+- disabled: true
 
 # provision:
 #   - type: shell
@@ -354,7 +359,14 @@ func cmdBox(ctx context.Context, manifestFlag string, args []string, stdout io.W
 			return nil
 		}
 		for _, b := range list {
-			fmt.Fprintf(stdout, "%-26s (%s, %s, %s)\n", b.Name, b.Arch, b.OSFamily, b.VerifiedBy)
+			extra := b.VerifiedBy
+			if b.DiskBus != "" {
+				extra += ", bus=" + b.DiskBus
+			}
+			if b.NICModel != "" {
+				extra += ", nic=" + b.NICModel
+			}
+			fmt.Fprintf(stdout, "%-30s (%s, %s, %s)\n", b.Name, b.Arch, b.OSFamily, extra)
 		}
 		return nil
 
@@ -367,27 +379,80 @@ func cmdBox(ctx context.Context, manifestFlag string, args []string, stdout io.W
 	case "add":
 		fs := flag.NewFlagSet("box add", flag.ContinueOnError)
 		arch := fs.String("arch", "", "guest architecture (amd64 or arm64)")
-		fileSrc := fs.String("file", "", "import local qcow2 file")
-		osFam := fs.String("os-family", "", "OS family (debian, el, openbsd)")
+		fileSrc := fs.String("file", "", "import local .qcow2/.img/.vmdk/.vdi/.box file")
+		vagrantTag := fs.String("vagrant", "", "pull and convert <org>/<box> from HCP Vagrant registry")
+		provider := fs.String("provider", "", "preferred Vagrant provider (libvirt, qemu, virtualbox)")
+		boxVer := fs.String("version", "", "specific Vagrant box version")
+		osFam := fs.String("os-family", "", "OS family override (debian, el, suse, arch, openbsd, freebsd, dragonfly, netbsd, illumos, solaris, plan9)")
 		fw := fs.String("firmware", "", "firmware (bios or uefi)")
-		if err := fs.Parse(args[1:]); err != nil {
+		diskBus := fs.String("disk-bus", "", "root disk bus override (virtio, lsi, scsi, sata, nvme)")
+		nicModel := fs.String("nic-model", "", "management NIC model override (virtio-net-pci, e1000)")
+		machType := fs.String("machine-type", "", "QEMU machine type override (q35, pc, virt)")
+		force := fs.Bool("f", false, "re-download or overwrite existing cached box")
+		forceLong := fs.Bool("force", false, "re-download or overwrite existing cached box")
+
+		ordered := reorderFlagsFirst(args[1:], map[string]bool{"-f": true, "--force": true})
+		if err := fs.Parse(ordered); err != nil {
 			return err
 		}
-		if fs.NArg() < 1 {
-			return errors.New("usage: gorgon box add [--arch amd64|arm64] [--file path.qcow2] <name>")
+		isForce := *force || *forceLong
+
+		name := ""
+		if fs.NArg() >= 1 {
+			name = fs.Arg(0)
+		} else if strings.TrimSpace(*vagrantTag) != "" {
+			name = strings.TrimSpace(*vagrantTag)
+		} else {
+			return errors.New("usage: gorgon box add [--arch amd64|arm64] [--file path | --vagrant org/box] [name]")
 		}
-		name := fs.Arg(0)
-		targetArch := *arch
+
+		targetArch := strings.ToLower(strings.TrimSpace(*arch))
 		if targetArch == "" {
-			if strings.Contains(name, "arm64") {
+			lowerProbe := strings.ToLower(name + " " + *vagrantTag)
+			if strings.Contains(lowerProbe, "arm64") || strings.Contains(lowerProbe, "aarch64") {
 				targetArch = "arm64"
 			} else {
 				targetArch = "amd64"
 			}
 		}
+
 		if *fileSrc != "" {
-			_, err := mgr.AddLocal(name, targetArch, *osFam, *fw, *fileSrc)
+			_, err := mgr.AddFileWithOptions(ctx, *fileSrc, box.ImportOptions{
+				Name:        name,
+				Arch:        targetArch,
+				OSFamily:    *osFam,
+				Firmware:    *fw,
+				DiskBus:     *diskBus,
+				NICModel:    *nicModel,
+				MachineType: *machType,
+			})
 			return err
+		}
+
+		if strings.TrimSpace(*vagrantTag) != "" {
+			if !isForce {
+				if _, err := mgr.Inspect(name, targetArch); err == nil {
+					fmt.Fprintf(stdout, "==> box: '%s' (%s) is already cached (pass -f to re-download).\n", box.CanonicalName(name), targetArch)
+					return nil
+				}
+			}
+			_, err := mgr.AddVagrantCloud(ctx, box.VagrantPullOptions{
+				Tag:         *vagrantTag,
+				AliasName:   name,
+				Version:     *boxVer,
+				Provider:    *provider,
+				Arch:        targetArch,
+				OSFamily:    *osFam,
+				Firmware:    *fw,
+				DiskBus:     *diskBus,
+				NICModel:    *nicModel,
+				MachineType: *machType,
+			})
+			return err
+		}
+
+		if isForce {
+			_ = mgr.Remove(name, targetArch)
 		}
 		_, err := mgr.Ensure(ctx, name, targetArch, customBoxes)
 		return err
@@ -395,7 +460,8 @@ func cmdBox(ctx context.Context, manifestFlag string, args []string, stdout io.W
 	case "remove":
 		fs := flag.NewFlagSet("box remove", flag.ContinueOnError)
 		arch := fs.String("arch", "amd64", "guest architecture")
-		if err := fs.Parse(args[1:]); err != nil {
+		ordered := reorderFlagsFirst(args[1:], nil)
+		if err := fs.Parse(ordered); err != nil {
 			return err
 		}
 		if fs.NArg() < 1 {
@@ -741,6 +807,119 @@ func cmdSSHConfig(manifestFlag string, args []string, stdout io.Writer) error {
 	return nil
 }
 
+func cmdConsole(ctx context.Context, manifestFlag string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("console", flag.ContinueOnError)
+	showLog := fs.Bool("log", false, "print serial.log instead of attaching to live socket")
+	cooked := fs.Bool("cooked", false, "do not switch host TTY into raw mode")
+	ordered := reorderFlagsFirst(args, map[string]bool{
+		"--log": true, "-log": true,
+		"--cooked": true, "-cooked": true,
+	})
+	if err := fs.Parse(ordered); err != nil {
+		return err
+	}
+
+	cfg, store, _, err := loadWorkspace(manifestFlag, false, stdout, stderr)
+	if err != nil {
+		return err
+	}
+	names, err := cfg.ResolveTargets(fs.Args(), true, true)
+	if err != nil {
+		return err
+	}
+	name := names[0]
+	ms, err := store.LoadMachine(name)
+	if err != nil || ms == nil || state.InspectMachineStatus(ms) == state.StatusNotCreated {
+		return fmt.Errorf("machine %q is not created", name)
+	}
+
+	if *showLog {
+		raw, err := os.ReadFile(ms.SerialLog)
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(raw)
+		return err
+	}
+
+	if state.InspectMachineStatus(ms) != state.StatusRunning {
+		return fmt.Errorf("machine %q is not running (run 'gorgon up %s')", name, name)
+	}
+	if strings.TrimSpace(ms.SerialSocket) == "" {
+		return fmt.Errorf("machine %q has serial_mode=%q (set 'serial_mode: socket' in gorgon.yaml or pass --log)",
+			name, ms.SerialMode)
+	}
+
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "unix", ms.SerialSocket)
+	if err != nil {
+		return fmt.Errorf("console: connect %s: %w", ms.SerialSocket, err)
+	}
+	defer conn.Close()
+
+	fmt.Fprintf(stdout, "Connected to %s serial console (Escape character is ^])\n", name)
+
+	restoreTTY := func() {}
+	if !*cooked {
+		if f, ok := stdin.(*os.File); ok {
+			if fi, sErr := f.Stat(); sErr == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+				saveCmd := exec.Command("stty", "-g")
+				saveCmd.Stdin = f
+				if savedBytes, gErr := saveCmd.Output(); gErr == nil {
+					saved := strings.TrimSpace(string(savedBytes))
+					rawCmd := exec.Command("stty", "raw", "-echo")
+					rawCmd.Stdin = f
+					if rawCmd.Run() == nil && saved != "" {
+						restoreTTY = func() {
+							rst := exec.Command("stty", saved)
+							rst.Stdin = f
+							_ = rst.Run()
+						}
+					}
+				}
+			}
+		}
+	}
+	defer restoreTTY()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(stdout, conn)
+	}()
+
+	go func() {
+		buf := make([]byte, 256)
+		for {
+			n, rErr := stdin.Read(buf)
+			if n > 0 {
+				chunk := buf[:n]
+				if esc := strings.IndexByte(string(chunk), 0x1d); esc >= 0 {
+					if esc > 0 {
+						_, _ = conn.Write(chunk[:esc])
+					}
+					_ = conn.Close()
+					return
+				}
+				if _, wErr := conn.Write(chunk); wErr != nil {
+					return
+				}
+			}
+			if rErr != nil {
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		_ = conn.Close()
+		<-done
+	case <-done:
+	}
+	return nil
+}
+
 func cmdPort(manifestFlag string, args []string, stdout io.Writer) error {
 	var guestQuery int
 	var targets []string
@@ -1060,6 +1239,29 @@ func cmdPCAP(ctx context.Context, manifestFlag string, args []string, stdout io.
 	default:
 		return fmt.Errorf("unknown pcap subcommand %q", args[0])
 	}
+}
+
+func reorderFlagsFirst(args []string, boolFlags map[string]bool) []string {
+	var flags []string
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flags = append(flags, a)
+			isBool := boolFlags[a] || a == "-h" || a == "--help"
+			if !strings.Contains(a, "=") && !isBool && i+1 < len(args) {
+				flags = append(flags, args[i+1])
+				i++
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	return append(flags, pos...)
 }
 
 func parsePortList(csv string) ([]uint16, error) {

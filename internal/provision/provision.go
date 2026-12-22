@@ -20,16 +20,21 @@ import (
 	"github.com/aladrin/gorgon/internal/config"
 )
 
+const guestSystemPath = `PATH="$PATH:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/pkg/sbin:/usr/pkg/bin:/usr/gnu/bin:/opt/ooce/bin"; export PATH; `
+
 // Target holds resolved SSH connection parameters for a running guest.
 type Target struct {
-	MachineName  string
-	Host         string
-	Port         int
-	User         string
-	KeyPath      string
-	ForwardAgent bool
-	SSHBin       string
-	RsyncBin     string
+	MachineName   string
+	Host          string
+	Port          int
+	User          string
+	KeyPath       string
+	BootstrapKeys []string
+	DesiredPubKey string
+	AuthorizeRoot bool
+	ForwardAgent  bool
+	SSHBin        string
+	RsyncBin      string
 }
 
 func (t Target) sshBinary() string {
@@ -48,6 +53,10 @@ func (t Target) rsyncBinary() string {
 
 // BaseSSHArgs constructs non-interactive OpenSSH client flags for Target.
 func (t Target) BaseSSHArgs(batchMode bool) []string {
+	return t.sshArgsWithKey(t.KeyPath, batchMode)
+}
+
+func (t Target) sshArgsWithKey(keyPath string, batchMode bool) []string {
 	host := strings.TrimSpace(t.Host)
 	if host == "" {
 		host = "127.0.0.1"
@@ -74,8 +83,8 @@ func (t Target) BaseSSHArgs(batchMode bool) []string {
 	if t.ForwardAgent {
 		args = append(args, "-o", "ForwardAgent=yes")
 	}
-	if strings.TrimSpace(t.KeyPath) != "" {
-		args = append(args, "-i", t.KeyPath)
+	if strings.TrimSpace(keyPath) != "" {
+		args = append(args, "-i", keyPath)
 	}
 	args = append(args, fmt.Sprintf("%s@%s", user, host))
 	return args
@@ -115,6 +124,8 @@ func FormatSSHConfig(alias string, t Target) string {
 }
 
 // WaitForSSH polls TCP + OpenSSH public-key login until the guest becomes reachable or ctx expires.
+// When Target.BootstrapKeys are supplied (e.g. for imported Vagrant boxes), WaitForSSH automatically falls back
+// to the bootstrap key and installs Target.DesiredPubKey into authorized_keys on first contact.
 func WaitForSSH(ctx context.Context, t Target) error {
 	host := t.Host
 	if host == "" {
@@ -135,6 +146,17 @@ func WaitForSSH(ctx context.Context, t Target) error {
 				return nil
 			}
 			lastErr = fmt.Errorf("%w (%s)", sErr, strings.TrimSpace(string(out)))
+
+			if strings.TrimSpace(t.DesiredPubKey) != "" && len(t.BootstrapKeys) > 0 {
+				for _, bKey := range t.BootstrapKeys {
+					if bKey == "" || bKey == t.KeyPath {
+						continue
+					}
+					if rErr := rotateBootstrapKey(ctx, t, bKey); rErr == nil {
+						return nil
+					}
+				}
+			}
 		} else {
 			lastErr = err
 		}
@@ -145,6 +167,37 @@ func WaitForSSH(ctx context.Context, t Target) error {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+func rotateBootstrapKey(ctx context.Context, t Target, bootstrapKey string) error {
+	pub := strings.TrimSpace(t.DesiredPubKey)
+	if pub == "" {
+		return errors.New("empty desired public key")
+	}
+	userInstall := fmt.Sprintf(
+		"umask 077 && mkdir -p \"$HOME/.ssh\" && (grep -q -F %s \"$HOME/.ssh/authorized_keys\" 2>/dev/null || printf '%%s\\n' %s >> \"$HOME/.ssh/authorized_keys\") && chmod 0600 \"$HOME/.ssh/authorized_keys\"",
+		shellQuote(pub), shellQuote(pub),
+	)
+	script := userInstall
+	if t.AuthorizeRoot && t.User != "root" {
+		rootInstall := fmt.Sprintf(
+			"umask 077 && mkdir -p /root/.ssh && (grep -q -F %s /root/.ssh/authorized_keys 2>/dev/null || printf '%%s\\n' %s >> /root/.ssh/authorized_keys) && chmod 0600 /root/.ssh/authorized_keys",
+			shellQuote(pub), shellQuote(pub),
+		)
+		script = userInstall + " && (" + wrapPrivilege(t.User, true, rootInstall) + " || true)"
+	}
+
+	rCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(rCtx, t.sshBinary(), append(t.sshArgsWithKey(bootstrapKey, true), script)...)
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+
+	vCtx, vCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer vCancel()
+	verify := exec.CommandContext(vCtx, t.sshBinary(), append(t.BaseSSHArgs(true), "true")...)
+	return verify.Run()
 }
 
 // Options controls filtering and logging during `gorgon up` or `gorgon provision`.
@@ -273,7 +326,7 @@ func RunFile(ctx context.Context, target Target, projectDir string, p config.Pro
 	return nil
 }
 
-// RunShell executes an inline command or uploaded host script on target, escalating via sudo or doas when privileged.
+// RunShell executes an inline command or uploaded host script on target, escalating via sudo, doas, or pfexec when privileged.
 func RunShell(ctx context.Context, target Target, projectDir string, p config.ProvisionSpec, stdout, stderr io.Writer) error {
 	var scriptBody []byte
 	if strings.TrimSpace(p.Inline) != "" {
@@ -383,9 +436,11 @@ func wrapPrivilege(sshUser string, privileged bool, inner string) string {
 	if !privileged || sshUser == "root" {
 		return inner
 	}
-	// Works transparently on both Linux (sudo -n) and OpenBSD (doas -n).
-	return fmt.Sprintf("if command -v sudo >/dev/null 2>&1; then sudo -n sh -c %s; elif command -v doas >/dev/null 2>&1; then doas -n sh -c %s; else sh -c %s; fi",
-		shellQuote(inner), shellQuote(inner), shellQuote(inner))
+	q := shellQuote(inner)
+	return fmt.Sprintf(
+		"%sif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then sudo -n sh -c %s; elif command -v doas >/dev/null 2>&1 && doas -n true >/dev/null 2>&1; then doas -n sh -c %s; elif command -v sudo >/dev/null 2>&1; then sudo -n sh -c %s; elif command -v doas >/dev/null 2>&1; then doas -n sh -c %s; elif command -v pfexec >/dev/null 2>&1; then pfexec sh -c %s; else sh -c %s; fi",
+		guestSystemPath, q, q, q, q, q, q,
+	)
 }
 
 func buildRsyncRSH(t Target) string {
@@ -456,7 +511,7 @@ func writeSingleTarEntry(tw *tar.Writer, hostPath, archiveName string, fi os.Fil
 		return err
 	}
 	hdr.Name = strings.TrimPrefix(filepath.ToSlash(archiveName), "/")
-	hdr.Format = tar.FormatPAX
+	hdr.Format = tar.FormatUnknown
 	if fi.IsDir() && !strings.HasSuffix(hdr.Name, "/") {
 		hdr.Name += "/"
 	}

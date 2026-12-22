@@ -435,8 +435,9 @@ func runOpenBSDSerialAutoinstall(ctx context.Context, qemuBin string, args []str
 		}
 	}()
 
-	waitErr := cmd.Wait()
+	// Drain StdoutPipe to EOF before cmd.Wait() closes the parent read descriptor.
 	<-doneRead
+	waitErr := cmd.Wait()
 	mu.Lock()
 	completed := sawDone
 	reason := abortReason
