@@ -1,0 +1,10 @@
+/gorgon
+/bin/
+/dist/
+/.gorgon/
+coverage.txt
+*.qcow2
+*.img
+*.iso
+*.pcap
+*.sock

@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+pat_sops='ENC\[AES256''_GCM,data:'
+pat_vault='^\$ANSIBLE''_VAULT;[0-9]'
+pat_pkey='^-----BEGIN [A-Z0-9 ]*''PRIVATE KEY-----'
+pat_age_sec='AGE-SECRET''-KEY-1'
+pat_age_pub='age1''[02-9ac-hj-np-z]{58}'
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+if [ -z "$staged" ]; then
+	exit 0
+fi
+
+bad=""
+for f in $staged; do
+	if [ -f "$f" ]; then
+		if grep -Eq "${pat_sops}|${pat_vault}|${pat_pkey}|${pat_age_sec}|${pat_age_pub}" "$f" 2>/dev/null; then
+			bad="${bad}  ${f}
+"
+		fi
+	fi
+done
+
+if [ -n "$bad" ]; then
+	echo "ERROR: secret, private key, or encrypted payload detected in staged files:" >&2
+	printf '%s' "$bad" >&2
+	exit 1
+fi
+
+unformatted=$(gofmt -l . || true)
+if [ -n "$unformatted" ]; then
+	echo "ERROR: unformatted Go files detected (run 'make fmt'):" >&2
+	printf '%s\n' "$unformatted" >&2
+	exit 1
+fi

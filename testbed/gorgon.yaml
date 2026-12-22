@@ -1,0 +1,71 @@
+version: 1
+name: gorgon-self-test
+limits:
+  max_memory_mb: 3840
+  max_cpus: 5
+
+synced_folders:
+  - disabled: true
+
+networks:
+  test-lan:
+    subnet: 10.241.10.0/24
+    mtu: 9000
+
+machines:
+  rocky9:
+    primary: true
+    hostname: rocky9
+    box: rockylinux/9
+    cpus: 1
+    memory: 1024
+    io_mode: direct
+    nics:
+      - network: test-lan
+        ip: 10.241.10.11/24
+    provision:
+      - type: file
+        sources:
+          - fixtures/hello.txt
+        destination: /tmp/gorgon-fixtures
+      - type: shell
+        path: scripts/verify-guest.sh
+
+  deb12-amd64:
+    hostname: deb12-amd64
+    box: debian/bookworm64
+    cpus: 1
+    memory: 768
+    io_mode: direct
+    nics:
+      - network: test-lan
+        ip: 10.241.10.12/24
+    provision:
+      - type: shell
+        path: scripts/verify-guest.sh
+
+  obsd80:
+    hostname: obsd80
+    box: openbsd/8.0
+    cpus: 1
+    memory: 768
+    io_mode: direct
+    nics:
+      - network: test-lan
+        ip: 10.241.10.13/24
+    provision:
+      - type: shell
+        path: scripts/verify-guest.sh
+
+  deb12-arm64:
+    hostname: deb12-arm64
+    box: debian/bookworm-arm64
+    cpus: 2
+    memory: 1024
+    io_mode: direct
+    nics:
+      - network: test-lan
+        ip: 10.241.10.14/24
+    provision:
+      - type: shell
+        path: scripts/verify-guest.sh
