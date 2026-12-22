@@ -722,7 +722,7 @@ func (d *Driver) prepareMachineArtifacts(
 	if NeedsSeedISO(boxMeta.OSFamily, boxMeta.VagrantBox) {
 		seedISO = filepath.Join(mdir, "cidata.iso")
 		mgmtMAC := config.DeterministicMAC(d.Cfg.Name, name, 99)
-		seed := BuildLinuxSeed(name, spec, mgmtMAC, pubKey)
+		seed := BuildNoCloudSeed(boxMeta.OSFamily, name, spec, mgmtMAC, pubKey)
 		if err := iso9660.WriteNoCloud(seedISO, seed); err != nil {
 			return nil, fmt.Errorf("qemu: write NoCloud cidata.iso: %w", err)
 		}

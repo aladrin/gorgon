@@ -39,6 +39,26 @@ func TestBuildLinuxSeedAndOpenBSDNetworkScript(t *testing.T) {
 		t.Fatalf("unexpected Linux network-config:\n%s", seed.NetworkConfig)
 	}
 
+	fbsdSeed := BuildNoCloudSeed("freebsd", "fbsd145", spec, "52:54:00:00:00:99", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest gorgon")
+	for _, want := range []string{
+		"groups: wheel",
+		"shell: /bin/sh",
+		"firstboot_freebsd_update_enable=\"NO\"",
+		"/etc/pam.d/su",
+		"pam_group.so no_warn group=wheel root_only ruser",
+		"PermitRootLogin prohibit-password",
+	} {
+		if !strings.Contains(fbsdSeed.UserData, want) {
+			t.Fatalf("FreeBSD nuageinit user-data missing %q:\n%s", want, fbsdSeed.UserData)
+		}
+	}
+	if strings.Contains(fbsdSeed.UserData, "/etc/sudoers.d/") || strings.Contains(fbsdSeed.UserData, "/bin/bash") {
+		t.Fatalf("FreeBSD nuageinit user-data contains Linux-only paths:\n%s", fbsdSeed.UserData)
+	}
+	if strings.Contains(fbsdSeed.NetworkConfig, "set-name:") {
+		t.Fatalf("FreeBSD network-config should preserve vtnet interface names:\n%s", fbsdSeed.NetworkConfig)
+	}
+
 	obsdScript := BuildOpenBSDNetworkScript(spec)
 	if !strings.Contains(obsdScript, "/etc/hostname.vio1") || !strings.Contains(obsdScript, "mtu 9000") {
 		t.Fatalf("unexpected OpenBSD network script:\n%s", obsdScript)

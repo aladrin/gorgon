@@ -264,7 +264,7 @@ func buildLinuxSSHNetScript(spec config.MachineSpec) string {
 		case ip != "":
 			addrOnly := strings.Split(ip, "/")[0]
 			lines = append(lines, fmt.Sprintf("  if ! ip -4 addr show dev \"$iface\" | grep -q -F %s; then", shellSingleQuote(addrOnly+"/")))
-			lines = append(lines, "    ip addr flush dev \"$iface\" scope global >/dev/null 2>&1 || true")
+			lines = append(lines, "    ip -4 addr flush dev \"$iface\" scope global >/dev/null 2>&1 || ip -4 addr flush dev \"$iface\" >/dev/null 2>&1 || true")
 			lines = append(lines, fmt.Sprintf("    ip addr add %s dev \"$iface\"", shellSingleQuote(ip)))
 			lines = append(lines, "  fi")
 			lines = append(lines, "  ip link set dev \"$iface\" up")

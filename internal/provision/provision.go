@@ -326,7 +326,7 @@ func RunFile(ctx context.Context, target Target, projectDir string, p config.Pro
 	return nil
 }
 
-// RunShell executes an inline command or uploaded host script on target, escalating via sudo, doas, or pfexec when privileged.
+// RunShell executes an inline command or uploaded host script on target, escalating via sudo, doas, pfexec, or base PAM su when privileged.
 func RunShell(ctx context.Context, target Target, projectDir string, p config.ProvisionSpec, stdout, stderr io.Writer) error {
 	var scriptBody []byte
 	if strings.TrimSpace(p.Inline) != "" {
@@ -438,8 +438,8 @@ func wrapPrivilege(sshUser string, privileged bool, inner string) string {
 	}
 	q := shellQuote(inner)
 	return fmt.Sprintf(
-		"%sif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then sudo -n sh -c %s; elif command -v doas >/dev/null 2>&1 && doas -n true >/dev/null 2>&1; then doas -n sh -c %s; elif command -v sudo >/dev/null 2>&1; then sudo -n sh -c %s; elif command -v doas >/dev/null 2>&1; then doas -n sh -c %s; elif command -v pfexec >/dev/null 2>&1; then pfexec sh -c %s; else sh -c %s; fi",
-		guestSystemPath, q, q, q, q, q, q,
+		"%sif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then sudo -n sh -c %s; elif command -v doas >/dev/null 2>&1 && doas -n true >/dev/null 2>&1; then doas -n sh -c %s; elif su -m root -c true </dev/null >/dev/null 2>&1; then su -m root -c %s; elif su root -c true </dev/null >/dev/null 2>&1; then su root -c %s; elif command -v sudo >/dev/null 2>&1; then sudo -n sh -c %s; elif command -v doas >/dev/null 2>&1; then doas -n sh -c %s; elif command -v pfexec >/dev/null 2>&1; then pfexec sh -c %s; else sh -c %s; fi",
+		guestSystemPath, q, q, q, q, q, q, q, q,
 	)
 }
 
