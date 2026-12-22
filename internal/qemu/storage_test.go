@@ -61,7 +61,7 @@ func TestBuildStorageArgsMultiControllerBuses(t *testing.T) {
 	}
 }
 
-func TestResolveMachineHardwarePlan9AndVirtualBoxDefaults(t *testing.T) {
+func TestResolveMachineHardwarePlan9IllumosAndVirtualBoxDefaults(t *testing.T) {
 	t.Parallel()
 
 	p9Meta := &box.Metadata{Name: "9front/amd64", Arch: "amd64", OSFamily: "plan9"}
@@ -71,6 +71,12 @@ func TestResolveMachineHardwarePlan9AndVirtualBoxDefaults(t *testing.T) {
 	}
 	if NeedsSeedISO("plan9", false) || NeedsSeedISO("suse", true) {
 		t.Fatal("expected NeedsSeedISO=false for plan9 and imported Vagrant boxes")
+	}
+
+	oiMeta := &box.Metadata{Name: "openindiana/hipster", Arch: "amd64", OSFamily: "illumos", VagrantBox: true}
+	bus, mach, nic, serial, wait = ResolveMachineHardware(config.MachineSpec{Arch: "amd64"}, oiMeta, "q35")
+	if bus != "virtio" || mach != "pc" || nic != "virtio-net-pci" || serial != "file" || !wait {
+		t.Fatalf("unexpected OpenIndiana defaults: bus=%s mach=%s nic=%s serial=%s wait=%v", bus, mach, nic, serial, wait)
 	}
 
 	vboxMeta := &box.Metadata{Name: "cion/sles15_minimal", OSFamily: "suse", DiskBus: "sata", NICModel: "e1000", VagrantBox: true}
@@ -93,8 +99,8 @@ func TestBuildGuestNetworkScriptMultiOS(t *testing.T) {
 		"freebsd":   "sysrc -q hostname=",
 		"dragonfly": "ifconfig \"$iface\" mtu 9000",
 		"netbsd":    "/etc/ifconfig.${iface}",
-		"illumos":   "dladm show-phys",
-		"solaris":   "ipadm create-addr -T static",
+		"illumos":   "dladm show-phys -m -p -o LINK,ADDRESS",
+		"solaris":   "/usr/xpg4/bin",
 		"suse":      "/sys/class/net/*/address",
 	} {
 		out := BuildGuestNetworkScript(fam, spec)

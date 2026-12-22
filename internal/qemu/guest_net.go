@@ -168,19 +168,23 @@ func buildSolarisIllumosNetScript(spec config.MachineSpec) string {
 	qHost := shellSingleQuote(spec.Hostname)
 	var lines []string
 	lines = append(lines, "set -eu")
-	lines = append(lines, `PATH="/sbin:/usr/sbin:/bin:/usr/bin:/usr/gnu/bin"; export PATH`)
+	// Prepend /usr/xpg4/bin and /usr/gnu/bin so POSIX awk (not legacy /usr/bin/oawk) runs find_nic.
+	lines = append(lines, `PATH="/usr/xpg4/bin:/usr/gnu/bin:/sbin:/usr/sbin:/bin:/usr/bin"; export PATH`)
 	lines = append(lines, fmt.Sprintf("printf '%%s\\n' %s > /etc/nodename", qHost))
 	lines = append(lines, fmt.Sprintf("hostname %s || true", qHost))
 
 	if len(spec.NICs) > 0 {
 		lines = append(lines, `find_nic() {
   want="$1"
-  dladm show-phys -p -o LINK,ADDRESS 2>/dev/null | awk -F: -v w="$want" '
+  dladm show-phys -m -p -o LINK,ADDRESS 2>/dev/null | awk -F: -v w="$want" '
     NF >= 7 {
       link = $1
+      gsub(/\\/, "", link)
       mac = ""
       for (i = 2; i <= 7; i++) {
-        oct = tolower($i)
+        oct = $i
+        gsub(/\\/, "", oct)
+        oct = tolower(oct)
         if (length(oct) == 1) oct = "0" oct
         mac = (i == 2) ? oct : mac ":" oct
       }
@@ -191,9 +195,12 @@ func buildSolarisIllumosNetScript(spec config.MachineSpec) string {
 
 	for i, nic := range spec.NICs {
 		mac := strings.ToLower(strings.TrimSpace(nic.MAC))
-		fallback := fmt.Sprintf("net%d", i+1)
+		idx := i + 1
 		lines = append(lines, fmt.Sprintf("iface=$(find_nic %s)", shellSingleQuote(mac)))
-		lines = append(lines, fmt.Sprintf("[ -n \"$iface\" ] || iface=%s", shellSingleQuote(fallback)))
+		lines = append(lines, fmt.Sprintf(
+			"if [ -z \"$iface\" ]; then if dladm show-phys vioif%d >/dev/null 2>&1; then iface=vioif%d; elif dladm show-phys e1000g%d >/dev/null 2>&1; then iface=e1000g%d; else iface=net%d; fi; fi",
+			idx, idx, idx, idx, idx,
+		))
 		lines = append(lines, "ipadm delete-addr \"${iface}/v4\" >/dev/null 2>&1 || true")
 		if nic.MTU > 0 && nic.MTU != 1500 {
 			lines = append(lines, fmt.Sprintf("dladm set-linkprop -p mtu=%d \"$iface\" >/dev/null 2>&1 || true", nic.MTU))

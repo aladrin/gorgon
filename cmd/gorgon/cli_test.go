@@ -14,6 +14,19 @@ import (
 	"testing"
 )
 
+func TestSanitizeSerialLogStripsTerminalWipes(t *testing.T) {
+	t.Parallel()
+
+	raw := []byte("\x1bc\x1b[H\x1b[2J\x1b[?25l\x1b]0;illumos loader\x07Loading unix...\r\n\x1b[37m\x1b[44mBooting...\x1b[m\r\n")
+	clean := string(sanitizeSerialLog(raw))
+	if strings.Contains(clean, "\x1b") || strings.Contains(clean, "\x07") || strings.Contains(clean, "\r") {
+		t.Fatalf("expected all ESC/BEL/CR controls stripped, got %q", clean)
+	}
+	if !strings.Contains(clean, "Loading unix...\nBooting...\n") {
+		t.Fatalf("expected boot lines preserved, got %q", clean)
+	}
+}
+
 // TestHelperMockQEMU implements a minimal headless QEMU + QMP + SSH-port process for offline CLI lifecycle testing.
 func TestHelperMockQEMU(t *testing.T) {
 	if os.Getenv("GORGON_TEST_HELPER") != "qemu" {

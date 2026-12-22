@@ -27,7 +27,8 @@ func ResolveMachineHardware(
 	if machineType == "" || machineType == "auto" {
 		if boxMeta != nil && strings.TrimSpace(boxMeta.MachineType) != "" {
 			machineType = strings.ToLower(strings.TrimSpace(boxMeta.MachineType))
-		} else if boxMeta != nil && boxMeta.OSFamily == "plan9" && spec.Arch != "arm64" {
+		} else if boxMeta != nil && spec.Arch != "arm64" &&
+			(boxMeta.OSFamily == "plan9" || boxMeta.OSFamily == "illumos" || boxMeta.OSFamily == "solaris") {
 			machineType = "pc"
 		} else {
 			machineType = defaultMachine

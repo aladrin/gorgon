@@ -225,6 +225,11 @@ func cmdInit(args []string, stdout io.Writer) error {
 			return fmt.Errorf("%s already exists (pass -f to overwrite)", dst)
 		}
 	}
+	memMB := 1536
+	switch box.InferOSFamily(boxName) {
+	case "illumos", "solaris":
+		memMB = 3072
+	}
 	var body string
 	if *minimal {
 		body = fmt.Sprintf("box: %s\n", boxName)
@@ -233,15 +238,15 @@ func cmdInit(args []string, stdout io.Writer) error {
 version: 1
 box: %s
 cpus: 2
-memory: 1536
+memory: %d
 
 synced_folders:
-- disabled: true
+  - disabled: true
 
 # provision:
 #   - type: shell
 #     inline: "uname -a"
-`, boxName)
+`, boxName, memMB)
 	}
 	if err := os.WriteFile(dst, []byte(body), 0o644); err != nil {
 		return err
@@ -810,9 +815,11 @@ func cmdSSHConfig(manifestFlag string, args []string, stdout io.Writer) error {
 func cmdConsole(ctx context.Context, manifestFlag string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("console", flag.ContinueOnError)
 	showLog := fs.Bool("log", false, "print serial.log instead of attaching to live socket")
+	rawLog := fs.Bool("raw", false, "emit unmodified ANSI/control bytes with --log")
 	cooked := fs.Bool("cooked", false, "do not switch host TTY into raw mode")
 	ordered := reorderFlagsFirst(args, map[string]bool{
 		"--log": true, "-log": true,
+		"--raw": true, "-raw": true,
 		"--cooked": true, "-cooked": true,
 	})
 	if err := fs.Parse(ordered); err != nil {
@@ -837,6 +844,9 @@ func cmdConsole(ctx context.Context, manifestFlag string, args []string, stdin i
 		raw, err := os.ReadFile(ms.SerialLog)
 		if err != nil {
 			return err
+		}
+		if !*rawLog {
+			raw = sanitizeSerialLog(raw)
 		}
 		_, err = stdout.Write(raw)
 		return err
@@ -918,6 +928,61 @@ func cmdConsole(ctx context.Context, manifestFlag string, args []string, stdin i
 	case <-done:
 	}
 	return nil
+}
+
+// sanitizeSerialLog strips ANSI/CSI/OSC escape sequences and raw carriage-return/BEL
+// controls from stored guest serial logs so boot loaders cannot clear host scrollback.
+func sanitizeSerialLog(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); {
+		b := raw[i]
+		if b == 0x1b {
+			i++
+			if i >= len(raw) {
+				break
+			}
+			switch {
+			case raw[i] == '[':
+				i++
+				for i < len(raw) && raw[i] >= 0x20 && raw[i] <= 0x3f {
+					i++
+				}
+				if i < len(raw) && raw[i] >= 0x40 && raw[i] <= 0x7e {
+					i++
+				}
+			case raw[i] == ']':
+				i++
+				for i < len(raw) {
+					if raw[i] == 0x07 || raw[i] == '\n' {
+						if raw[i] == 0x07 {
+							i++
+						}
+						break
+					}
+					if raw[i] == 0x1b && i+1 < len(raw) && raw[i+1] == '\\' {
+						i += 2
+						break
+					}
+					i++
+				}
+			case raw[i] >= 0x20 && raw[i] <= 0x2f:
+				for i < len(raw) && raw[i] >= 0x20 && raw[i] <= 0x2f {
+					i++
+				}
+				if i < len(raw) && raw[i] >= 0x30 && raw[i] <= 0x7e {
+					i++
+				}
+			case raw[i] >= 0x30 && raw[i] <= 0x7e:
+				i++
+			}
+			continue
+		}
+		if b == '\n' || b == '\t' || (b >= 0x20 && b != 0x7f) {
+			out = append(out, b)
+		}
+		i++
+	}
+	return out
 }
 
 func cmdPort(manifestFlag string, args []string, stdout io.Writer) error {
