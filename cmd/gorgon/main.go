@@ -129,7 +129,7 @@ dispatch:
 func printUsage(w io.Writer) {
 	fmt.Fprintf(w, `Usage: gorgon [-f gorgon.yaml] <command> [args]
 
-Vagrant-Compatible VM Commands:
+VM Lifecycle Commands:
   init [box]                 Initialize a new gorgon.yaml in the current directory
   up [vm...]                 Start and provision virtual machines
   ssh [vm] [-c cmd]          Connect to a virtual machine via SSH
@@ -234,7 +234,7 @@ func cmdInit(args []string, stdout io.Writer) error {
 	if *minimal {
 		body = fmt.Sprintf("box: %s\n", boxName)
 	} else {
-		body = fmt.Sprintf(`# Gorgon declarative QEMU environment (Vagrant-compatible workflow)
+		body = fmt.Sprintf(`# Gorgon declarative QEMU environment
 version: 1
 box: %s
 cpus: 2

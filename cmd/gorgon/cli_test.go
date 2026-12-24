@@ -148,7 +148,7 @@ func TestHelperMockQEMU(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestEndToEndVagrantLifecycleWithMockQEMU(t *testing.T) {
+func TestEndToEndLifecycleWithMockQEMU(t *testing.T) {
 	// Build the gorgon binary once so `_switchd` can also be spawned cleanly by Driver.
 	tmp, err := os.MkdirTemp("/tmp", "gorgon-e2e-*")
 	if err != nil {
@@ -282,8 +282,8 @@ machines:
 		t.Fatalf("expected node1 in global-status:\n%s", gsOut)
 	}
 	sshCfg := run("ssh-config")
-	if !strings.Contains(sshCfg, "Host node1") {
-		t.Fatalf("expected Host node1 in ssh-config:\n%s", sshCfg)
+	if !strings.Contains(sshCfg, "Host node1") || !strings.Contains(sshCfg, "User gorgon") {
+		t.Fatalf("expected Host node1 with User gorgon in ssh-config:\n%s", sshCfg)
 	}
 	portOut := strings.TrimSpace(run("port", "--guest", "22"))
 	if portOut == "" {

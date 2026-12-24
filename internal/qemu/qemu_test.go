@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aladrin/gorgon/internal/box"
 	"github.com/aladrin/gorgon/internal/config"
 )
 
@@ -17,7 +18,7 @@ func TestBuildLinuxSeedAndOpenBSDNetworkScript(t *testing.T) {
 	spec := config.MachineSpec{
 		Hostname: "linux-el9-01",
 		SSH: &config.SSHConfig{
-			Username:      "vagrant",
+			Username:      "gorgon",
 			InsertKey:     &tBool,
 			AuthorizeRoot: &tBool,
 		},
@@ -32,15 +33,24 @@ func TestBuildLinuxSeedAndOpenBSDNetworkScript(t *testing.T) {
 	}
 
 	seed := BuildLinuxSeed("linux-el9-01", spec, "52:54:00:00:00:99", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest gorgon")
-	if !strings.Contains(seed.UserData, "sudo: ALL=(ALL) NOPASSWD:ALL") || !strings.Contains(seed.UserData, "name: root") {
+	if !strings.Contains(seed.UserData, "  - name: gorgon\n") ||
+		!strings.Contains(seed.UserData, "      gorgon ALL=(ALL) NOPASSWD: ALL\n") ||
+		!strings.Contains(seed.UserData, "sudo: ALL=(ALL) NOPASSWD:ALL") ||
+		!strings.Contains(seed.UserData, "name: root") {
 		t.Fatalf("unexpected Linux user-data:\n%s", seed.UserData)
 	}
 	if !strings.Contains(seed.NetworkConfig, "mtu: 9000") || !strings.Contains(seed.NetworkConfig, "10.240.101.10/24") {
 		t.Fatalf("unexpected Linux network-config:\n%s", seed.NetworkConfig)
 	}
 
+	defSeed := BuildLinuxSeed("default-el9", config.MachineSpec{Hostname: "default-el9"}, "52:54:00:00:00:98", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest gorgon")
+	if !strings.Contains(defSeed.UserData, "  - name: gorgon\n") || strings.Contains(defSeed.UserData, "vagrant") {
+		t.Fatalf("expected implicit cloud-init user gorgon, got:\n%s", defSeed.UserData)
+	}
+
 	fbsdSeed := BuildNoCloudSeed("freebsd", "fbsd145", spec, "52:54:00:00:00:99", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest gorgon")
 	for _, want := range []string{
+		"  - name: gorgon\n",
 		"groups: wheel",
 		"shell: /bin/sh",
 		"firstboot_freebsd_update_enable=\"NO\"",
@@ -89,5 +99,43 @@ func TestBuildLinuxSeedAndOpenBSDNetworkScript(t *testing.T) {
 	qBinArm, machArm, accelArm, cpuArm := ResolveAccelAndCPU("arm64", "", fakeHost)
 	if qBinArm != "qemu-system-aarch64" || machArm != "virt" || accelArm != "tcg" || cpuArm != "cortex-a72" {
 		t.Fatalf("unexpected cross arm64 resolution: %s %s %s %s", qBinArm, machArm, accelArm, cpuArm)
+	}
+}
+
+func TestResolveSSHUserPrecedence(t *testing.T) {
+	t.Parallel()
+
+	nativeMeta := &box.Metadata{Name: "rockylinux/9", OSFamily: "el"}
+	if got := ResolveSSHUser(config.MachineSpec{}, nativeMeta); got != "gorgon" {
+		t.Fatalf("native box default user = %q, want gorgon", got)
+	}
+
+	unmigratedVagrant := &box.Metadata{Name: "generic/alpine319", OSFamily: "alpine", VagrantBox: true}
+	if got := ResolveSSHUser(config.MachineSpec{
+		SSH: &config.SSHConfig{Username: config.DefaultSSHUser},
+	}, unmigratedVagrant); got != "vagrant" {
+		t.Fatalf("unmigrated VagrantBox user = %q, want vagrant", got)
+	}
+
+	migratedVagrant := &box.Metadata{
+		Name:       "generic/freebsd14",
+		OSFamily:   "freebsd",
+		VagrantBox: true,
+		SSHUser:    "gorgon",
+	}
+	if got := ResolveSSHUser(config.MachineSpec{
+		SSH: &config.SSHConfig{Username: config.DefaultSSHUser},
+	}, migratedVagrant); got != "gorgon" {
+		t.Fatalf("migrated VagrantBox user = %q, want gorgon", got)
+	}
+
+	explicitSpec := config.MachineSpec{
+		SSH: &config.SSHConfig{
+			Username:         "admin",
+			UsernameExplicit: true,
+		},
+	}
+	if got := ResolveSSHUser(explicitSpec, migratedVagrant); got != "admin" {
+		t.Fatalf("explicit SSH username = %q, want admin", got)
 	}
 }

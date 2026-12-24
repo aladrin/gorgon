@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// MachineStatus mirrors Vagrant's machine lifecycle states.
+// MachineStatus represents a virtual machine's lifecycle state.
 type MachineStatus string
 
 const (
@@ -159,7 +159,7 @@ func Open(projectDir string) (*Store, error) {
 	return s, nil
 }
 
-// MachineID derives a deterministic 7-hex-character Vagrant-style machine ID from (dotfileDir, machineName).
+// MachineID derives a deterministic 7-hex-character machine ID from (dotfileDir, machineName).
 func MachineID(dotfileDir, machineName string) string {
 	sum := sha256.Sum256([]byte(dotfileDir + "::" + machineName))
 	return hex.EncodeToString(sum[:])[:7]
@@ -364,7 +364,7 @@ func (s *Store) ListGlobalIndex(prune bool) ([]IndexEntry, error) {
 	return entries, nil
 }
 
-// AllocateLoopbackPort selects a free 127.0.0.1 TCP port (defaulting to Vagrant's 2222..2999 range)
+// AllocateLoopbackPort selects a free 127.0.0.1 TCP port (defaulting to the 2222..3221 range)
 // while avoiding ports already assigned to running machines in machine-index.json.
 func (s *Store) AllocateLoopbackPort(preferred int, rangeStart int) (int, error) {
 	if rangeStart <= 0 {

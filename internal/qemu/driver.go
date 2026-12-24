@@ -211,7 +211,7 @@ func (d *Driver) StopSwitchIfIdle(ctx context.Context, force bool) {
 	}
 }
 
-// Up boots and optionally provisions the selected machines following Vagrant's lifecycle semantics.
+// Up boots and optionally provisions the selected machines across the workspace.
 func (d *Driver) Up(ctx context.Context, names []string, opts UpOptions) error {
 	if err := d.checkHostBudget(names); err != nil {
 		return err
@@ -540,7 +540,7 @@ func (d *Driver) SnapshotDelete(ctx context.Context, name, snapName string) erro
 	return d.Store.SaveMachine(ms)
 }
 
-// SnapshotPush pushes a timestamped snapshot onto the Vagrant-style snapshot stack.
+// SnapshotPush pushes a timestamped snapshot onto the machine's snapshot stack.
 func (d *Driver) SnapshotPush(ctx context.Context, names []string) error {
 	tag := fmt.Sprintf("push_%d", time.Now().UnixNano())
 	for _, name := range names {
@@ -624,7 +624,7 @@ func (d *Driver) CollectStats(ctx context.Context, names []string, resetSwitch b
 	return out, nil
 }
 
-// TargetFor builds a provision.Target for an active MachineState, wiring Vagrant bootstrap key fallback when insert_key is enabled.
+// TargetFor builds a provision.Target for an active MachineState, wiring bootstrap key fallback (for imported Vagrant boxes) when insert_key is enabled.
 func (d *Driver) TargetFor(ms *state.MachineState, spec config.MachineSpec) provision.Target {
 	forwardAgent := spec.SSH != nil && spec.SSH.ForwardAgent
 	insertKey := spec.SSH == nil || spec.SSH.InsertKey == nil || *spec.SSH.InsertKey
@@ -652,6 +652,31 @@ func (d *Driver) TargetFor(ms *state.MachineState, spec config.MachineSpec) prov
 		SSHBin:        d.SSHBin,
 		RsyncBin:      d.RsyncBin,
 	}
+}
+
+// ResolveSSHUser determines the default SSH login user for a machine, honoring explicit gorgon.yaml
+// overrides first, then box-level metadata (such as migrated .box images), then legacy Vagrant box defaults.
+func ResolveSSHUser(spec config.MachineSpec, boxMeta *box.Metadata) string {
+	explicit := false
+	user := config.DefaultSSHUser
+	if spec.SSH != nil {
+		if u := strings.TrimSpace(spec.SSH.Username); u != "" {
+			user = u
+			explicit = spec.SSH.UsernameExplicit || u != config.DefaultSSHUser
+		}
+	}
+	if explicit {
+		return user
+	}
+	if boxMeta != nil {
+		if bu := strings.TrimSpace(boxMeta.SSHUser); bu != "" {
+			return bu
+		}
+		if boxMeta.VagrantBox {
+			return "vagrant"
+		}
+	}
+	return user
 }
 
 func (d *Driver) prepareMachineArtifacts(
@@ -752,10 +777,7 @@ func (d *Driver) prepareMachineArtifacts(
 		return nil, err
 	}
 
-	sshUser := "vagrant"
-	if spec.SSH != nil && strings.TrimSpace(spec.SSH.Username) != "" {
-		sshUser = strings.TrimSpace(spec.SSH.Username)
-	}
+	sshUser := ResolveSSHUser(spec, boxMeta)
 
 	fwdStates := make([]state.ForwardedPortState, 0, 1+len(spec.ForwardedPorts))
 	fwdStates = append(fwdStates, state.ForwardedPortState{

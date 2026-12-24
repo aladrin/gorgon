@@ -65,6 +65,9 @@ provision:
 	if def.CPUs != 2 || def.Memory != 1536 || def.Box != "rockylinux/9" {
 		t.Fatalf("unexpected default machine specs: %+v", def)
 	}
+	if def.SSH == nil || def.SSH.Username != DefaultSSHUser || def.SSH.UsernameExplicit {
+		t.Fatalf("expected implicit default SSH user %q, got %+v", DefaultSSHUser, def.SSH)
+	}
 	if len(def.Provision) != 3 {
 		t.Fatalf("expected 3 provision steps, got %d", len(def.Provision))
 	}
@@ -132,10 +135,23 @@ machines:
 	if cfg.Machines["carp-rtr-01"].NICs[1].MTU != 9000 {
 		t.Fatalf("expected NIC MTU 9000 inherited from lab-lan, got %d", cfg.Machines["carp-rtr-01"].NICs[1].MTU)
 	}
+	ctrl := cfg.Machines["ctrl-sim"]
+	if len(ctrl.SyncedFolders) != 1 || ctrl.SyncedFolders[0].Destination != DefaultSyncedFolder {
+		t.Fatalf("expected default synced folder %q, got %+v", DefaultSyncedFolder, ctrl.SyncedFolders)
+	}
 
 	sshTarget, err := cfg.ResolveTargets(nil, true, false)
 	if err != nil || len(sshTarget) != 1 || sshTarget[0] != "ctrl-sim" {
 		t.Fatalf("ResolveTargets singleTarget expected [ctrl-sim], got %v (err=%v)", sshTarget, err)
+	}
+
+	explicitSSH, err := Parse([]byte("name: custom-ssh\nbox: debian/trixie64\nssh:\n  username: admin\n"), "", false)
+	if err != nil {
+		t.Fatalf("Parse explicit ssh username: %v", err)
+	}
+	gotSSH := explicitSSH.Machines["default"].SSH
+	if gotSSH == nil || gotSSH.Username != "admin" || !gotSSH.UsernameExplicit {
+		t.Fatalf("expected explicit SSH username=admin (UsernameExplicit=true), got %+v", gotSSH)
 	}
 
 	// Exceeding swapless host memory budget must fail validation.

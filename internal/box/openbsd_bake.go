@@ -43,8 +43,8 @@ Start sshd(8) by default = yes
 Do you expect to run the X Window System = no
 Change the default console to com0 = yes
 Which speed should com0 use = 115200
-Setup a user = vagrant
-Full name for user vagrant = Gorgon Lab User
+Setup a user = gorgon
+Full name for user gorgon = Gorgon Lab User
 Password for user = *************
 Public ssh key for user = %s
 Allow root ssh login = prohibit-password
@@ -514,14 +514,14 @@ func finalizeOpenBSDBase(ctx context.Context, diskPath, privKeyPath, accel, cpuA
 
 	setupScript := strings.Join([]string{
 		"set -eu",
-		"printf 'permit nopass keepenv :wheel\\npermit nopass keepenv vagrant\\n' > /etc/doas.conf",
+		"printf 'permit nopass keepenv :wheel\\npermit nopass keepenv gorgon\\n' > /etc/doas.conf",
 		"chmod 0600 /etc/doas.conf",
 		"doas -C /etc/doas.conf",
 		"printf 'https://cdn.openbsd.org/pub/OpenBSD\\n' > /etc/installurl",
-		"install -d -m 0700 -o vagrant -g vagrant /home/vagrant/.ssh",
-		"cp /root/.ssh/authorized_keys /home/vagrant/.ssh/authorized_keys",
-		"chown vagrant:vagrant /home/vagrant/.ssh/authorized_keys",
-		"chmod 0600 /home/vagrant/.ssh/authorized_keys",
+		"install -d -m 0700 -o gorgon -g gorgon /home/gorgon/.ssh",
+		"cp /root/.ssh/authorized_keys /home/gorgon/.ssh/authorized_keys",
+		"chown gorgon:gorgon /home/gorgon/.ssh/authorized_keys",
+		"chmod 0600 /home/gorgon/.ssh/authorized_keys",
 		"rm -f /etc/ssh/ssh_host_*",
 		"sync",
 		"nohup sh -c 'sleep 1; halt -p' >/dev/null 2>&1 &",

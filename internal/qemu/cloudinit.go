@@ -20,13 +20,13 @@ func BuildNoCloudSeed(osFamily, machineName string, spec config.MachineSpec, mgm
 		return buildFreeBSDNuageSeed(machineName, spec, mgmtMAC, labPubKey)
 	}
 
-	sshCfg := config.SSHConfig{Username: "vagrant"}
+	sshCfg := config.SSHConfig{Username: config.DefaultSSHUser}
 	if spec.SSH != nil {
 		sshCfg = *spec.SSH
 	}
 	user := strings.TrimSpace(sshCfg.Username)
 	if user == "" {
-		user = "vagrant"
+		user = config.DefaultSSHUser
 	}
 
 	keys := collectSeedSSHKeys(sshCfg, labPubKey)
@@ -80,13 +80,13 @@ func BuildNoCloudSeed(osFamily, machineName string, spec config.MachineSpec, mgm
 }
 
 func buildFreeBSDNuageSeed(machineName string, spec config.MachineSpec, mgmtMAC, labPubKey string) iso9660.NoCloudSeed {
-	sshCfg := config.SSHConfig{Username: "vagrant"}
+	sshCfg := config.SSHConfig{Username: config.DefaultSSHUser}
 	if spec.SSH != nil {
 		sshCfg = *spec.SSH
 	}
 	user := strings.TrimSpace(sshCfg.Username)
 	if user == "" {
-		user = "vagrant"
+		user = config.DefaultSSHUser
 	}
 	keys := collectSeedSSHKeys(sshCfg, labPubKey)
 	authRoot := sshCfg.AuthorizeRoot == nil || *sshCfg.AuthorizeRoot

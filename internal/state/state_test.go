@@ -53,7 +53,7 @@ func TestStoreSaveLoadGlobalIndexAndPortAllocator(t *testing.T) {
 		OverlayDisk: overlayPath,
 		SSHHost:     "127.0.0.1",
 		SSHPort:     gotPort,
-		SSHUser:     "vagrant",
+		SSHUser:     "gorgon",
 		Provisioned: true,
 	}
 	if err := store.SaveMachine(ms); err != nil {

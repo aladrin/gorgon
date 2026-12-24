@@ -11,7 +11,7 @@ func TestBuildNoCloudRockRidgeRRIP1991A(t *testing.T) {
 	seed := NoCloudSeed{
 		InstanceID:    "i-gorgon-rocky9",
 		Hostname:      "hogs-lab",
-		UserData:      "#cloud-config\nusers:\n  - name: vagrant\n",
+		UserData:      "#cloud-config\nusers:\n  - name: gorgon\n",
 		NetworkConfig: "version: 2\nethernets:\n  eth0:\n    dhcp4: true\n",
 	}
 	img, err := BuildNoCloud(seed)

@@ -67,7 +67,7 @@ func (t Target) sshArgsWithKey(keyPath string, batchMode bool) []string {
 	}
 	user := strings.TrimSpace(t.User)
 	if user == "" {
-		user = "vagrant"
+		user = config.DefaultSSHUser
 	}
 
 	args := []string{
@@ -90,7 +90,7 @@ func (t Target) sshArgsWithKey(keyPath string, batchMode bool) []string {
 	return args
 }
 
-// FormatSSHConfig renders a Vagrant-compatible `ssh-config` stanza usable with `ssh -F` and `scp -F`.
+// FormatSSHConfig renders an OpenSSH `ssh-config` stanza usable with `ssh -F` and `scp -F`.
 func FormatSSHConfig(alias string, t Target) string {
 	host := strings.TrimSpace(t.Host)
 	if host == "" {
@@ -102,7 +102,7 @@ func FormatSSHConfig(alias string, t Target) string {
 	}
 	user := strings.TrimSpace(t.User)
 	if user == "" {
-		user = "vagrant"
+		user = config.DefaultSSHUser
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Host %s\n", alias)
@@ -389,6 +389,10 @@ func SyncRsyncFolders(ctx context.Context, target Target, projectDir string, fol
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	user := strings.TrimSpace(target.User)
+	if user == "" {
+		user = config.DefaultSSHUser
+	}
 	for _, sf := range folders {
 		if sf.Disabled || sf.Type != "rsync" {
 			continue
@@ -399,8 +403,8 @@ func SyncRsyncFolders(ctx context.Context, target Target, projectDir string, fol
 		}
 		logf("==> %s: Rsyncing folder: %s => %s...", target.MachineName, sf.Source, sf.Destination)
 
-		mkdirCmd := wrapPrivilege(target.User, true, fmt.Sprintf("mkdir -p %s && chown %s %s",
-			shellQuote(sf.Destination), shellQuote(target.User), shellQuote(sf.Destination)))
+		mkdirCmd := wrapPrivilege(user, true, fmt.Sprintf("mkdir -p %s && chown %s %s",
+			shellQuote(sf.Destination), shellQuote(user), shellQuote(sf.Destination)))
 		prep := exec.CommandContext(ctx, target.sshBinary(), append(target.BaseSSHArgs(true), mkdirCmd)...)
 		if out, err := prep.CombinedOutput(); err != nil {
 			return fmt.Errorf("provision/rsync mkdir %s: %w (%s)", sf.Destination, err, strings.TrimSpace(string(out)))
@@ -410,10 +414,6 @@ func SyncRsyncFolders(ctx context.Context, target Target, projectDir string, fol
 		host := target.Host
 		if host == "" {
 			host = "127.0.0.1"
-		}
-		user := target.User
-		if user == "" {
-			user = "vagrant"
 		}
 		args := []string{
 			"-az",

@@ -190,6 +190,9 @@ func TestManagerEnsureDownloadRangeResumeVerifyAndKeygen(t *testing.T) {
 
 	installConf := BuildOpenBSDInstallConf("carp-rtr-01", pubKey)
 	if !strings.Contains(installConf, "Network interface to configure = vio0") ||
+		!strings.Contains(installConf, "Setup a user = gorgon") ||
+		!strings.Contains(installConf, "Full name for user gorgon = Gorgon Lab User") ||
+		strings.Contains(installConf, "vagrant") ||
 		!strings.Contains(installConf, "Which disk do you wish to initialize = done") ||
 		!strings.Contains(installConf, "Set name(s) = done") ||
 		!strings.Contains(installConf, "Change the default console to com0 = yes") {

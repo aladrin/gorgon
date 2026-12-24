@@ -51,7 +51,11 @@ run_acceptance() {
 	"${GORGON_BIN}" status
 	"${GORGON_BIN}" global-status
 
-	echo "==> [3/7] Verifying guest architectures, sudo/doas provisioners, and file uploads..."
+	echo "==> [3/7] Verifying gorgon SSH user, absence of vagrant user, sudo/doas provisioners, and file uploads..."
+	for vm in rocky9 deb12-amd64 obsd80 deb12-arm64; do
+		"${GORGON_BIN}" ssh "${vm}" -c 'test "$(id -un)" = "gorgon" && ! id vagrant >/dev/null 2>&1'
+		echo "  ${vm}: user=gorgon (no vagrant account) OK"
+	done
 	"${GORGON_BIN}" ssh rocky9 -c "grep -q 'gorgon-multi-os-fixture-v1' /tmp/gorgon-fixtures/fixtures/hello.txt && grep -q 'Linux x86_64 uid=0' /var/tmp/gorgon-verified.txt"
 	"${GORGON_BIN}" ssh deb12-amd64 -c "grep -q 'Linux x86_64 uid=0' /var/tmp/gorgon-verified.txt"
 	"${GORGON_BIN}" ssh obsd80 -c "grep -q 'OpenBSD amd64 uid=0' /var/tmp/gorgon-verified.txt"

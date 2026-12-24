@@ -27,6 +27,14 @@ var (
 // ManifestNames lists recognized project manifest filenames in priority order.
 var ManifestNames = []string{"gorgon.yaml", "gorgon.yml"}
 
+const (
+	// DefaultSSHUser is the default guest login account for native Gorgon boxes.
+	DefaultSSHUser = "gorgon"
+
+	// DefaultSyncedFolder is the default guest mount destination for project synced folders.
+	DefaultSyncedFolder = "/gorgon"
+)
+
 // Config represents a loaded and normalized gorgon.yaml workspace manifest.
 type Config struct {
 	Version       int                    `yaml:"version,omitempty" json:"version,omitempty"`
@@ -64,6 +72,7 @@ type ResourceLimits struct {
 // SSHConfig configures guest SSH credentials, wait behavior, and key injection.
 type SSHConfig struct {
 	Username            string   `yaml:"username,omitempty" json:"username,omitempty"`
+	UsernameExplicit    bool     `yaml:"-" json:"-"`
 	Port                int      `yaml:"port,omitempty" json:"port,omitempty"`
 	Wait                *bool    `yaml:"wait,omitempty" json:"wait,omitempty"`
 	InsertKey           *bool    `yaml:"insert_key,omitempty" json:"insert_key,omitempty"`
@@ -159,7 +168,7 @@ type PortForwardSpec struct {
 	AutoCorrect bool   `yaml:"auto_correct,omitempty" json:"auto_correct,omitempty"`
 }
 
-// ProvisionSpec mirrors Vagrant's shell and file provisioners.
+// ProvisionSpec configures a guest shell or file provisioner step.
 type ProvisionSpec struct {
 	Name        string            `yaml:"name,omitempty" json:"name,omitempty"`
 	Type        string            `yaml:"type" json:"type"`
@@ -242,7 +251,7 @@ func LoadFile(manifestPath string, checkFiles bool) (*Config, error) {
 	return Parse(raw, absPath, checkFiles)
 }
 
-// Parse decodes raw YAML bytes with KnownFields(true), applies Vagrant-compatible defaults, and validates.
+// Parse decodes raw YAML bytes with KnownFields(true), applies workspace defaults, and validates.
 func Parse(raw []byte, manifestPath string, checkFiles bool) (*Config, error) {
 	var cfg Config
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
@@ -416,7 +425,7 @@ func (c *Config) normalize() {
 				m.SyncedFolders = append([]SyncedFolder(nil), c.SyncedFolders...)
 			} else {
 				m.SyncedFolders = []SyncedFolder{
-					{Source: ".", Destination: "/vagrant", Type: "rsync"},
+					{Source: ".", Destination: DefaultSyncedFolder, Type: "rsync"},
 				}
 			}
 		}
@@ -427,7 +436,7 @@ func (c *Config) normalize() {
 					sf.Source = "."
 				}
 				if strings.TrimSpace(sf.Destination) == "" {
-					sf.Destination = "/vagrant"
+					sf.Destination = DefaultSyncedFolder
 				}
 				if strings.TrimSpace(sf.Type) == "" {
 					sf.Type = "rsync"
@@ -665,7 +674,7 @@ func (c *Config) Validate(checkFiles bool) error {
 	return nil
 }
 
-// ResolveTargets resolves CLI [vm...] arguments following Vagrant conventions:
+// ResolveTargets resolves CLI [vm...] arguments across workspace machines:
 //   - If singleTarget is true (e.g. `gorgon ssh`), empty args selects the single or primary machine.
 //   - If singleTarget is false (e.g. `gorgon up`), empty args selects all autostart machines (or all machines if includeNonAutostart is true).
 func (c *Config) ResolveTargets(args []string, singleTarget bool, includeNonAutostart bool) ([]string, error) {
@@ -780,6 +789,7 @@ func mergeSSH(base SSHConfig, over *SSHConfig) SSHConfig {
 	if over != nil {
 		if strings.TrimSpace(over.Username) != "" {
 			res.Username = strings.TrimSpace(over.Username)
+			res.UsernameExplicit = true
 		}
 		if over.Port != 0 {
 			res.Port = over.Port
@@ -804,7 +814,7 @@ func mergeSSH(base SSHConfig, over *SSHConfig) SSHConfig {
 		}
 	}
 	if strings.TrimSpace(res.Username) == "" {
-		res.Username = "vagrant"
+		res.Username = DefaultSSHUser
 	}
 	if res.Port == 0 {
 		res.Port = 22

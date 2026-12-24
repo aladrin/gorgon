@@ -49,6 +49,7 @@ type Metadata struct {
 	DiskBus     string    `json:"disk_bus,omitempty"`
 	NICModel    string    `json:"nic_model,omitempty"`
 	MachineType string    `json:"machine_type,omitempty"`
+	SSHUser     string    `json:"ssh_user,omitempty"`
 	VagrantBox  bool      `json:"vagrant_box,omitempty"`
 	Provider    string    `json:"provider,omitempty"`
 	DiskPath    string    `json:"disk_path"`
