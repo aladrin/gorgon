@@ -1,5 +1,11 @@
 <p align="center"><img src="gorgon.png" alt="Gorgon" width="680"></p>
 
+<h1 align="center">Gorgon</h1>
+
+<p align="center">
+  <strong>Zero-CGO, rootless QEMU/KVM & HVF VM orchestrator with a Vagrant-compatible workflow and userland L2 switch</strong>
+</p>
+
 **Gorgon** is a single static Go binary (`CGO_ENABLED=0`) that boots, networks, snapshots, and provisions multi-OS virtual machine topologies directly on QEMU (`kvm`, `hvf`, or cross-architecture `tcg`) using a clean declarative `gorgon.yaml` manifest and concise lifecycle commands (`init`, `up`, `ssh`, `provision`, `reload`, `halt`, `destroy`, `snapshot`, `box`).
 
 Unlike traditional VM managers, Gorgon runs **100% unprivileged as a regular user**—no `root` daemons, no `libvirtd`, no VirtualBox kernel modules, and no host `CAP_NET_ADMIN` TAP/bridge setup required. Native boxes provision a dedicated `gorgon` SSH account (with passwordless `sudo`/`doas`/`wheel` escalation) and mount project `synced_folders` at `/gorgon` by default. Multi-VM Ethernet fabrics run over an embedded userland L2 switch (`_switchd`) with MAC learning, `9000`-byte jumbo frames, `.pcap` wire capture, protocol telemetry, and deterministic L2 fault injection (`gorgon chaos`).
