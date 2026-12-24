@@ -1,3 +1,5 @@
+<p align="center"><img src="gorgon.png" alt="Gorgon" width="680"></p>
+
 ## Overview
 
 **Gorgon** is a single static Go binary (`CGO_ENABLED=0`) that boots, networks, snapshots, and provisions multi-OS virtual machine topologies directly on QEMU (`kvm`, `hvf`, or cross-architecture `tcg`) using a clean declarative `gorgon.yaml` manifest and concise lifecycle commands (`init`, `up`, `ssh`, `provision`, `reload`, `halt`, `destroy`, `snapshot`, `box`).
