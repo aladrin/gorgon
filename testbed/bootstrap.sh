@@ -46,28 +46,31 @@ run_acceptance() {
 	"${GORGON_BIN}" doctor
 	"${GORGON_BIN}" validate
 
-	echo "==> [2/7] Booting & provisioning 4-OS fleet (Rocky 9, Debian 12 amd64/arm64, OpenBSD 8.0)..."
+	echo "==> [2/7] Booting & provisioning multi-OS fleet (Rocky 9, Debian 12 amd64/arm64, Devuan sysvinit, OpenBSD 8.0)..."
 	"${GORGON_BIN}" up
 	"${GORGON_BIN}" status
 	"${GORGON_BIN}" global-status
 
-	echo "==> [3/7] Verifying gorgon SSH user, absence of vagrant user, sudo/doas provisioners, and file uploads..."
-	for vm in rocky9 deb12-amd64 obsd80 deb12-arm64; do
+	echo "==> [3/7] Verifying gorgon SSH user, absence of vagrant user, sudo/doas/sysvinit provisioners, and file uploads..."
+	for vm in rocky9 deb12-amd64 devuan6 obsd80 deb12-arm64; do
 		"${GORGON_BIN}" ssh "${vm}" -c 'test "$(id -un)" = "gorgon" && ! id vagrant >/dev/null 2>&1'
 		echo "  ${vm}: user=gorgon (no vagrant account) OK"
 	done
 	"${GORGON_BIN}" ssh rocky9 -c "grep -q 'gorgon-multi-os-fixture-v1' /tmp/gorgon-fixtures/fixtures/hello.txt && grep -q 'Linux x86_64 uid=0' /var/tmp/gorgon-verified.txt"
 	"${GORGON_BIN}" ssh deb12-amd64 -c "grep -q 'Linux x86_64 uid=0' /var/tmp/gorgon-verified.txt"
+	"${GORGON_BIN}" ssh devuan6 -c 'grep -q "Linux x86_64 uid=0" /var/tmp/gorgon-verified.txt && test "$(ps -p 1 -o comm=)" = "init" && test ! -d /run/systemd/system'
 	"${GORGON_BIN}" ssh obsd80 -c "grep -q 'OpenBSD amd64 uid=0' /var/tmp/gorgon-verified.txt"
 	"${GORGON_BIN}" ssh deb12-arm64 -c "grep -q 'Linux aarch64 uid=0' /var/tmp/gorgon-verified.txt"
 
-	echo "==> [4/7] Verifying rootless MTU-9000 L2 switch reachability across all 4 guests..."
-	for peer in 10.241.10.12 10.241.10.13 10.241.10.14; do
+	echo "==> [4/7] Verifying rootless MTU-9000 L2 switch reachability across all guests..."
+	for peer in 10.241.10.12 10.241.10.13 10.241.10.14 10.241.10.15; do
 		"${GORGON_BIN}" ssh rocky9 -c "ping -c 2 -W 3 ${peer} >/dev/null"
 		echo "  rocky9 -> ${peer}: L2 ICMP OK"
 	done
 	"${GORGON_BIN}" ssh rocky9 -c "ping -M do -s 8972 -c 2 -W 3 10.241.10.13 >/dev/null"
 	echo "  rocky9 -> 10.241.10.13 (obsd80): DF jumbo 9000B ICMP OK"
+	"${GORGON_BIN}" ssh rocky9 -c "ping -M do -s 8972 -c 2 -W 3 10.241.10.15 >/dev/null"
+	echo "  rocky9 -> 10.241.10.15 (devuan6 sysvinit): DF jumbo 9000B ICMP OK"
 
 	echo "==> [5/7] Verifying QMP query-blockstats and L2 switch counters + chaos controls..."
 	"${GORGON_BIN}" chaos set --network test-lan --vm obsd80 --drop-tcp 9944

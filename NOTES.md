@@ -4,7 +4,7 @@ Companion notes to [`README.md`](README.md).
 
 ## 1. Built-in Vendor Box Catalog (`gorgon box catalog`)
 
-Shorthand aliases (`bento/rockylinux-9`, `generic/debian12`, `ubuntu/24.04`, `freebsd/14`, `openbsd/8`, etc.) resolve automatically to their canonical vendor-direct recipes:
+Shorthand aliases (`bento/rockylinux-9`, `generic/debian12`, `devuan/6`, `ubuntu/24.04`, `freebsd/14`, `openbsd/8`, etc.) resolve automatically to their canonical vendor-direct recipes:
 
 | Box Name | Arch | OS Family | Firmware | Upstream Verification |
 | :--- | :--- | :--- | :--- | :--- |
@@ -42,15 +42,15 @@ gorgon box add --file ./9front.amd64.qcow2 --os-family plan9 9front/amd64
 
 ## 3. Polyglot Multi-OS `gorgon.yaml` Example
 
-Runs Linux (`amd64` + cross-arch `arm64` UEFI), OpenBSD, FreeBSD ZFS, OpenIndiana (illumos), and 9front (Plan 9) over a shared 9000-MTU L2 segment:
+Runs Linux (`amd64`, non-`systemd` `sysvinit`, and cross-arch `arm64` UEFI), OpenBSD, FreeBSD ZFS, OpenIndiana (illumos), and 9front (Plan 9) over a shared 9000-MTU L2 segment:
 
 ```yaml
 version: 1
 name: polyglot-unix-lab
 
 limits:
-  max_memory_mb: 10240
-  max_cpus: 10
+  max_memory_mb: 11264
+  max_cpus: 12
 
 synced_folders:
   - disabled: true
@@ -85,6 +85,19 @@ machines:
         type: shell
         privileged: true
         inline: "uname -a && lsblk"
+
+  devuan6:
+    hostname: devuan6-node
+    box: devuan/excalibur64
+    cpus: 1
+    memory: 1024
+    nics:
+      - network: mesh-lan
+        ip: 10.241.10.16/24
+    provision:
+      - type: shell
+        privileged: true
+        inline: "ps -p 1 -o comm= && ip -4 addr show eth1"
 
   obsd80:
     hostname: obsd80-rtr
@@ -199,7 +212,9 @@ gorgon console illumos --log
 | `GORGON_HOME` | `~/.gorgon.d` | Root directory for cached `boxes/`, SSH `keys/`, and global machine index |
 | `GORGON_CWD` | Current directory | Override workspace directory lookup for `gorgon.yaml` |
 | `GORGON_BOOT_TIMEOUT` | `5m` | Maximum duration `gorgon up` waits for guest SSH readiness |
-| `GORGON_DEVUAN_MIRROR` | `https://files.devuan.org` | Mirror used for Devuan 6 (`Excalibur`) installer ISO and `SHA256SUMS.txt` |
+| `GORGON_DEVUAN_MIRROR` | `https://files.devuan.org` | Mirror used for Devuan (`Excalibur`) installer ISO and `SHA256SUMS.txt` |
+| `GORGON_DEVUAN_APT_HOST` | `deb.devuan.org` | APT mirror hostname used during unattended Devuan preseed install |
+| `GORGON_DEVUAN_APT_DIR` | `/merged` | APT mirror base directory used during unattended Devuan preseed install |
 | `GORGON_OPENBSD_MIRROR` | `https://cdn.openbsd.org/pub/OpenBSD` | Mirror used for OpenBSD autoinstall media and `SHA256.sig` |
 | `GORGON_VAGRANT_API` | `https://vagrantcloud.com` | Base URL for HCP Vagrant Registry API v2 queries |
 | `GORGON_QEMU_BIN` | Auto-detected | Override QEMU system emulator binary path |

@@ -2,7 +2,7 @@
 
 # gorgon
 
-Unprivileged QEMU virtual machine runner (`kvm`, `hvf`, and cross-architecture `tcg`) with thin `qcow2` overlays, QMP UNIX control sockets, and a built-in userland L2 Ethernet switch (`_switchd`). Boots Linux, the 4.4BSD descendants (OpenBSD, FreeBSD, NetBSD, DragonFly BSD), Bill Joy's SunOS lineage (illumos), and Bell Labs' Plan 9 (`9front`) side by side—letting forty years of Unix cousins exchange jumbo frames without trusting any of them with `root` on the host.
+Unprivileged QEMU virtual machine runner (`kvm`, `hvf`, and cross-architecture `tcg`) with thin `qcow2` overlays, QMP UNIX control sockets, and a built-in userland L2 Ethernet switch (`_switchd`). Boots Linux (`systemd` and `sysvinit`), the 4.4BSD descendants (OpenBSD, FreeBSD, NetBSD, DragonFly BSD), Bill Joy's SunOS lineage (illumos), and Bell Labs' Plan 9 (`9front`) side by side—letting forty years of Unix cousins exchange jumbo frames without trusting any of them with `root` on the host.
 
 **Status:** Active lab tooling.
 
@@ -12,7 +12,7 @@ Unprivileged QEMU virtual machine runner (`kvm`, `hvf`, and cross-architecture `
 
 * **Hypervisor & Disks:** Spawns `qemu-system-x86_64` and `qemu-system-aarch64` directly under the invoking user account with per-VM QMP sockets, Copy-on-Write `qcow2` overlays backed by `~/.gorgon.d/boxes`, live QMP `savevm`/`loadvm` snapshots (SeaBIOS) or `qemu-img` + `efivars.fd` snapshots (UEFI), and automatic loopback SSH port allocation.
 * **Userland L2 Switch (`_switchd`):** Connects guests across isolated L2 segments supporting 9000-byte jumbo frames, `.pcap` wire capture (`gorgon pcap`), frame counters (`gorgon stats`), and deterministic L2 fault injection (`gorgon chaos` for latency, jitter, packet loss, and port blackholing).
-* **Seed & Box Bootstrap:** Builds in-memory ISO9660/Rock Ridge `cidata.iso` seeds for Linux `cloud-init` and FreeBSD `nuageinit`, verifies OpenBSD `install80.img` releases against embedded Ed25519 `signify(1)` keys for unattended serial autoinstall, and imports Vagrant `.box` / VirtualBox OVF / VMDK images.
+* **Seed & Box Bootstrap:** Builds in-memory ISO9660/Rock Ridge `cidata.iso` seeds for Linux `cloud-init`, Devuan `sysvinit`, and FreeBSD `nuageinit`, verifies Devuan installer ISOs against upstream SHA-256 manifests and OpenBSD `install80.img` releases against embedded Ed25519 `signify(1)` keys for unattended autoinstall, and imports Vagrant `.box` / VirtualBox OVF / VMDK images.
 
 ## Host Requirements & Build
 
@@ -78,7 +78,7 @@ machines:
 * **Images & State:** `box <list|catalog|add|remove>`, `snapshot <save|restore|list|delete|push|pop>`
 * **Switch & Telemetry:** `stats [--json]`, `chaos <set|clear|status>`, `pcap <start|stop>`
 
-See [`NOTES.md`](NOTES.md) for the built-in vendor box catalog, Vagrant/OVF import examples, 6-OS polyglot manifest (`amd64`, `arm64`, BSD, illumos, `9front`), `chaos`/`pcap` commands, and `GORGON_*` environment variables. Multi-OS acceptance tests run under [`testbed/bootstrap.sh`](testbed/bootstrap.sh).
+See [`NOTES.md`](NOTES.md) for the built-in vendor box catalog, Vagrant/OVF import examples, polyglot multi-OS manifest (`amd64`, `arm64`, `sysvinit`, BSD, illumos, `9front`), `chaos`/`pcap` commands, and `GORGON_*` environment variables. Multi-OS acceptance tests run under [`testbed/bootstrap.sh`](testbed/bootstrap.sh).
 
 ## Limitations & BUGS
 

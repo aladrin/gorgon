@@ -1,8 +1,8 @@
 version: 1
 name: gorgon-self-test
 limits:
-  max_memory_mb: 3840
-  max_cpus: 5
+  max_memory_mb: 4608
+  max_cpus: 6
 
 synced_folders:
   - disabled: true
@@ -66,6 +66,19 @@ machines:
     nics:
       - network: test-lan
         ip: 10.241.10.14/24
+    provision:
+      - type: shell
+        path: scripts/verify-guest.sh
+
+  devuan6:
+    hostname: devuan6
+    box: devuan/excalibur64
+    cpus: 1
+    memory: 768
+    io_mode: direct
+    nics:
+      - network: test-lan
+        ip: 10.241.10.15/24
     provision:
       - type: shell
         path: scripts/verify-guest.sh
