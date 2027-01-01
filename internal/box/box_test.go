@@ -330,3 +330,77 @@ func writeTarGz(t *testing.T, dst string, entries map[string][]byte) {
 		t.Fatal(err)
 	}
 }
+
+func TestDevuanExcaliburCatalogPreseedAndSerialMonitor(t *testing.T) {
+	t.Parallel()
+
+	for _, alias := range []string{"devuan/6", "devuan/6.1", "devuan/6.1.1", "devuan/excalibur", "generic/devuan6", "devuan/excalibur64"} {
+		if got := CanonicalName(alias); got != "devuan/excalibur64" {
+			t.Fatalf("CanonicalName(%q) = %q, want devuan/excalibur64", alias, got)
+		}
+		if fam := InferOSFamily(alias); fam != "debian" {
+			t.Fatalf("InferOSFamily(%q) = %q, want debian", alias, fam)
+		}
+	}
+
+	ent, err := ResolveCatalogEntry("devuan/excalibur64", "amd64", nil)
+	if err != nil {
+		t.Fatalf("ResolveCatalogEntry(devuan/excalibur64): %v", err)
+	}
+	if ent.Format != "devuan-autoinstall" || ent.OSFamily != "debian" || ent.Firmware != "bios" || ent.SHA256 != Devuan611NetinstallSHA256 {
+		t.Fatalf("unexpected devuan/excalibur64 catalog entry: %+v", ent)
+	}
+
+	preseed := BuildDevuanPreseed("devuan6", "deb.devuan.org", "/merged", 18089)
+	for _, want := range []string{
+		"d-i choose-init/select_init select sysvinit",
+		"d-i mirror/suite string stable",
+		"d-i mirror/codename string excalibur",
+		"d-i apt-setup/enable-source-repositories boolean false",
+		"d-i passwd/username string gorgon",
+		"openssh-server sudo rsync ca-certificates rsyslog bsdextrautils procps iproute2 ifupdown curl",
+		"net.ifnames=0 biosdevname=0",
+		"http://10.0.2.2:18089/late.sh",
+	} {
+		if !strings.Contains(preseed, want) {
+			t.Fatalf("BuildDevuanPreseed missing %q:\n%s", want, preseed)
+		}
+	}
+	if strings.Contains(preseed, "vagrant") {
+		t.Fatalf("BuildDevuanPreseed must not reference vagrant:\n%s", preseed)
+	}
+
+	late := buildDevuanLateScript(18089)
+	for _, want := range []string{
+		"visudo -cf /etc/sudoers.d/90-gorgon",
+		"http://10.0.2.2:18089/gorgon-seed.init",
+		"http://10.0.2.2:18089/done",
+	} {
+		if !strings.Contains(late, want) {
+			t.Fatalf("buildDevuanLateScript missing %q:\n%s", want, late)
+		}
+	}
+
+	tmp := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var doneFlag atomic.Bool
+	doneFlag.Store(true)
+	quietScript := filepath.Join(tmp, "sim-devuan-httpdone.sh")
+	if err := os.WriteFile(quietScript, []byte("#!/bin/sh\nprintf 'Finishing the installation...\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := runDevuanSerialAutoinstall(ctx, "/bin/sh", []string{quietScript}, filepath.Join(tmp, "ok.log"), &doneFlag); err != nil {
+		t.Fatalf("runDevuanSerialAutoinstall expected HTTP-done success, got: %v", err)
+	}
+
+	var notDone atomic.Bool
+	failScript := filepath.Join(tmp, "sim-devuan-emerg.sh")
+	if err := os.WriteFile(failScript, []byte("#!/bin/sh\nprintf '*** Starting emergency shell ...\\n'\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := runDevuanSerialAutoinstall(ctx, "/bin/sh", []string{failScript}, filepath.Join(tmp, "fail.log"), &notDone); err == nil {
+		t.Fatalf("expected runDevuanSerialAutoinstall to fail fast on emergency shell")
+	}
+}

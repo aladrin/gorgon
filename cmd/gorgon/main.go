@@ -365,6 +365,9 @@ func cmdBox(ctx context.Context, manifestFlag string, args []string, stdout io.W
 		}
 		for _, b := range list {
 			extra := b.VerifiedBy
+			if b.InitSystem != "" {
+				extra += ", init=" + b.InitSystem
+			}
 			if b.DiskBus != "" {
 				extra += ", bus=" + b.DiskBus
 			}

@@ -109,3 +109,32 @@ func TestBuildGuestNetworkScriptMultiOS(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsPostBootGuestNetDevuanSysvinit(t *testing.T) {
+	t.Parallel()
+
+	spec := config.MachineSpec{
+		Hostname: "devuan6-dns",
+		NICs: []config.NICSpec{
+			{Network: "lan", IP: "10.241.77.10/24", MAC: "52:54:00:11:22:33", MTU: 9000},
+		},
+	}
+	if NeedsPostBootGuestNet("debian", false, "debian/trixie64", "", spec) {
+		t.Fatalf("expected NeedsPostBootGuestNet=false for cloud-init debian/trixie64")
+	}
+	if !NeedsPostBootGuestNet("debian", false, "devuan/excalibur64", "sysvinit", spec) {
+		t.Fatalf("expected NeedsPostBootGuestNet=true for devuan/excalibur64 (sysvinit)")
+	}
+	script := BuildGuestNetworkScript("debian", spec)
+	for _, want := range []string{
+		"rm -f /etc/network/interfaces.d/90-gorgon-*",
+		"/sys/class/net/*/address",
+		"ip link set dev \"$iface\" mtu 9000",
+		"ip addr add '10.241.77.10/24' dev \"$iface\"",
+		"/etc/network/interfaces.d/90-gorgon-${iface}",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("Devuan/Linux guest network script missing %q:\n%s", want, script)
+		}
+	}
+}

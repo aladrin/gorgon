@@ -15,6 +15,7 @@ Shorthand aliases (`bento/rockylinux-9`, `generic/debian12`, `ubuntu/24.04`, `fr
 | `debian/bookworm-arm64` | `arm64` | `debian` | `uefi` | Upstream `SHA512SUMS` |
 | `debian/trixie64` | `amd64` | `debian` | `bios` | Upstream `SHA512SUMS` |
 | `debian/trixie-arm64` | `arm64` | `debian` | `uefi` | Upstream `SHA512SUMS` |
+| `devuan/excalibur64` | `amd64` | `debian` | `bios` | Pinned + upstream `SHA256SUMS.txt` + unattended `sysvinit` preseed |
 | `ubuntu/noble64` | `amd64` | `debian` | `bios` | Upstream `SHA256SUMS` |
 | `ubuntu/noble-arm64` | `arm64` | `debian` | `uefi` | Upstream `SHA256SUMS` |
 | `opensuse/leap-15.6` | `amd64`, `arm64` | `suse` | `bios` / `uefi` | Upstream `.sha256` sidecar |
@@ -198,6 +199,7 @@ gorgon console illumos --log
 | `GORGON_HOME` | `~/.gorgon.d` | Root directory for cached `boxes/`, SSH `keys/`, and global machine index |
 | `GORGON_CWD` | Current directory | Override workspace directory lookup for `gorgon.yaml` |
 | `GORGON_BOOT_TIMEOUT` | `5m` | Maximum duration `gorgon up` waits for guest SSH readiness |
+| `GORGON_DEVUAN_MIRROR` | `https://files.devuan.org` | Mirror used for Devuan 6 (`Excalibur`) installer ISO and `SHA256SUMS.txt` |
 | `GORGON_OPENBSD_MIRROR` | `https://cdn.openbsd.org/pub/OpenBSD` | Mirror used for OpenBSD autoinstall media and `SHA256.sig` |
 | `GORGON_VAGRANT_API` | `https://vagrantcloud.com` | Base URL for HCP Vagrant Registry API v2 queries |
 | `GORGON_QEMU_BIN` | Auto-detected | Override QEMU system emulator binary path |

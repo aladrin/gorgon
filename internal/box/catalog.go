@@ -13,7 +13,7 @@ type CatalogEntry struct {
 	Name          string `json:"name"`
 	Arch          string `json:"arch"`
 	OSFamily      string `json:"os_family"`
-	Format        string `json:"format"` // "qcow2", "openbsd-autoinstall", "vagrant-box", "vagrant-cloud"
+	Format        string `json:"format"` // "qcow2", "devuan-autoinstall", "openbsd-autoinstall", "vagrant-box", "vagrant-cloud"
 	Firmware      string `json:"firmware"`
 	DiskBus       string `json:"disk_bus,omitempty"`
 	NICModel      string `json:"nic_model,omitempty"`
@@ -40,6 +40,11 @@ var aliasMap = map[string]string{
 	"debian/13":                "debian/trixie64",
 	"generic/debian13":         "debian/trixie64",
 	"debian/13-arm64":          "debian/trixie-arm64",
+	"devuan/6":                 "devuan/excalibur64",
+	"devuan/6.1":               "devuan/excalibur64",
+	"devuan/6.1.1":             "devuan/excalibur64",
+	"devuan/excalibur":         "devuan/excalibur64",
+	"generic/devuan6":          "devuan/excalibur64",
 	"ubuntu/24.04":             "ubuntu/noble64",
 	"bento/ubuntu-24.04":       "ubuntu/noble64",
 	"generic/ubuntu2404":       "ubuntu/noble64",
@@ -71,6 +76,10 @@ func BuiltinCatalog() []CatalogEntry {
 	obsdMirror := strings.TrimRight(strings.TrimSpace(os.Getenv("GORGON_OPENBSD_MIRROR")), "/")
 	if obsdMirror == "" {
 		obsdMirror = "https://cdn.openbsd.org/pub/OpenBSD"
+	}
+	devuanMirror := strings.TrimRight(strings.TrimSpace(os.Getenv("GORGON_DEVUAN_MIRROR")), "/")
+	if devuanMirror == "" {
+		devuanMirror = "https://files.devuan.org"
 	}
 
 	return []CatalogEntry{
@@ -163,6 +172,16 @@ func BuiltinCatalog() []CatalogEntry {
 			Firmware:    "uefi",
 			URL:         "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2",
 			ChecksumURL: "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
+		},
+		{
+			Name:        "devuan/excalibur64",
+			Arch:        "amd64",
+			OSFamily:    "debian",
+			Format:      "devuan-autoinstall",
+			Firmware:    "bios",
+			URL:         fmt.Sprintf("%s/devuan_excalibur/installer-iso/devuan_excalibur_6.1.1_amd64_netinstall.iso", devuanMirror),
+			ChecksumURL: fmt.Sprintf("%s/devuan_excalibur/installer-iso/SHA256SUMS.txt", devuanMirror),
+			SHA256:      Devuan611NetinstallSHA256,
 		},
 		{
 			Name:        "ubuntu/noble64",
@@ -367,8 +386,10 @@ func InferOSFamily(name string) string {
 		strings.Contains(lower, "oracle") || strings.Contains(lower, "amazonlinux") ||
 		strings.Contains(lower, "el8") || strings.Contains(lower, "el9") || strings.Contains(lower, "rhel"):
 		return "el"
-	case strings.Contains(lower, "debian") || strings.Contains(lower, "ubuntu") ||
-		strings.Contains(lower, "bookworm") || strings.Contains(lower, "trixie") ||
+	case strings.Contains(lower, "debian") || strings.Contains(lower, "devuan") ||
+		strings.Contains(lower, "ubuntu") || strings.Contains(lower, "bookworm") ||
+		strings.Contains(lower, "trixie") || strings.Contains(lower, "excalibur") ||
+		strings.Contains(lower, "daedalus") || strings.Contains(lower, "chimaera") ||
 		strings.Contains(lower, "bullseye") || strings.Contains(lower, "noble") ||
 		strings.Contains(lower, "jammy"):
 		return "debian"

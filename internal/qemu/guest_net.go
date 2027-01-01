@@ -24,7 +24,9 @@ func NeedsSeedISO(osFamily string, vagrantBox bool) bool {
 }
 
 // NeedsPostBootGuestNet reports whether Driver.Up should configure guest hostname and L2 NICs over SSH after boot.
-func NeedsPostBootGuestNet(osFamily string, vagrantBox bool, spec config.MachineSpec) bool {
+// Non-systemd Linux guests (such as Devuan sysvinit/openrc/runit boxes) do not run cloud-init + systemd-networkd/netplan,
+// so their secondary L2 switch NICs and /etc/network/interfaces.d persistence are configured over SSH post-boot.
+func NeedsPostBootGuestNet(osFamily string, vagrantBox bool, boxName, initSystem string, spec config.MachineSpec) bool {
 	fam := strings.ToLower(strings.TrimSpace(osFamily))
 	if fam == "plan9" {
 		return false
@@ -33,6 +35,11 @@ func NeedsPostBootGuestNet(osFamily string, vagrantBox bool, spec config.Machine
 		return len(spec.NICs) > 0 || vagrantBox
 	}
 	if vagrantBox {
+		return true
+	}
+	initSys := strings.ToLower(strings.TrimSpace(initSystem))
+	lowerBox := strings.ToLower(strings.TrimSpace(boxName))
+	if (initSys != "" && initSys != "systemd") || strings.Contains(lowerBox, "devuan") || strings.Contains(lowerBox, "excalibur") {
 		return true
 	}
 	switch fam {
@@ -44,7 +51,7 @@ func NeedsPostBootGuestNet(osFamily string, vagrantBox bool, spec config.Machine
 }
 
 // BuildGuestNetworkScript builds an idempotent POSIX /bin/sh snippet that configures the guest hostname
-// and MAC-matched L2 switch interfaces across BSD, illumos, Solaris, and imported Vagrant Linux guests.
+// and MAC-matched L2 switch interfaces across BSD, illumos, Solaris, non-systemd Linux, and imported Vagrant guests.
 func BuildGuestNetworkScript(osFamily string, spec config.MachineSpec) string {
 	fam := strings.ToLower(strings.TrimSpace(osFamily))
 	if fam == "openbsd" {
@@ -232,7 +239,12 @@ func buildLinuxSSHNetScript(spec config.MachineSpec) string {
 	lines = append(lines, "set -eu")
 	lines = append(lines, `PATH="/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"; export PATH`)
 	lines = append(lines, fmt.Sprintf("hostnamectl set-hostname %s >/dev/null 2>&1 || hostname %s || true", qHost, qHost))
-	lines = append(lines, fmt.Sprintf("printf '%%s\\n' %s > /etc/hostname 2>/dev/null || true", qHost))
+	lines = append(lines, fmt.Sprintf("printf '%%s\\n' %s > /etc/hostname.tmp 2>/dev/null && mv /etc/hostname.tmp /etc/hostname 2>/dev/null || true", qHost))
+	lines = append(lines, fmt.Sprintf(
+		"if [ -f /etc/hosts ]; then awk -v h=%s '/^127\\.0\\.1\\.1[[:space:]]/ { if (!d) { print \"127.0.1.1\\t\" h; d=1 }; next } { print } END { if (!d) print \"127.0.1.1\\t\" h }' /etc/hosts > /etc/hosts.tmp && chmod 0644 /etc/hosts.tmp && mv /etc/hosts.tmp /etc/hosts; fi",
+		qHost,
+	))
+	lines = append(lines, "rm -f /etc/network/interfaces.d/90-gorgon-* 2>/dev/null || true")
 
 	if len(spec.NICs) > 0 {
 		lines = append(lines, `find_nic() {
@@ -260,7 +272,8 @@ func buildLinuxSSHNetScript(spec config.MachineSpec) string {
 		switch {
 		case ip == "dhcp":
 			lines = append(lines, "  ip link set dev \"$iface\" up")
-			lines = append(lines, "  dhclient \"$iface\" >/dev/null 2>&1 || udhcpc -i \"$iface\" -n -q >/dev/null 2>&1 || dhcpcd \"$iface\" >/dev/null 2>&1 || true")
+			lines = append(lines, "  dhclient \"$iface\" >/dev/null 2>&1 || dhcpcd -n \"$iface\" >/dev/null 2>&1 || udhcpc -i \"$iface\" -n -q >/dev/null 2>&1 || true")
+			lines = append(lines, "  if [ -d /etc/network/interfaces.d ]; then tmpif=\"/etc/network/interfaces.d/.90-gorgon-${iface}.tmp.$$\"; printf 'auto %s\\niface %s inet dhcp\\n' \"$iface\" \"$iface\" > \"$tmpif\" && chmod 0644 \"$tmpif\" && mv \"$tmpif\" \"/etc/network/interfaces.d/90-gorgon-${iface}\"; fi")
 		case ip != "":
 			addrOnly := strings.Split(ip, "/")[0]
 			lines = append(lines, fmt.Sprintf("  if ! ip -4 addr show dev \"$iface\" | grep -q -F %s; then", shellSingleQuote(addrOnly+"/")))
@@ -268,6 +281,21 @@ func buildLinuxSSHNetScript(spec config.MachineSpec) string {
 			lines = append(lines, fmt.Sprintf("    ip addr add %s dev \"$iface\"", shellSingleQuote(ip)))
 			lines = append(lines, "  fi")
 			lines = append(lines, "  ip link set dev \"$iface\" up")
+			if gw := strings.TrimSpace(nic.Gateway); gw != "" {
+				lines = append(lines, fmt.Sprintf("  ip route replace default via %s dev \"$iface\" 2>/dev/null || true", shellSingleQuote(gw)))
+			}
+			var ifupStanza []string
+			ifupStanza = append(ifupStanza, "auto $iface", "iface $iface inet static", "  address "+ip)
+			if nic.MTU > 0 && nic.MTU != 1500 {
+				ifupStanza = append(ifupStanza, fmt.Sprintf("  mtu %d", nic.MTU))
+			}
+			if gw := strings.TrimSpace(nic.Gateway); gw != "" {
+				ifupStanza = append(ifupStanza, "  gateway "+gw)
+			}
+			lines = append(lines, fmt.Sprintf(
+				"  if [ -d /etc/network/interfaces.d ]; then tmpif=\"/etc/network/interfaces.d/.90-gorgon-${iface}.tmp.$$\"; cat > \"$tmpif\" << EOF_GORGON_IF\n%s\nEOF_GORGON_IF\n    chmod 0644 \"$tmpif\" && mv \"$tmpif\" \"/etc/network/interfaces.d/90-gorgon-${iface}\"\n  fi",
+				strings.Join(ifupStanza, "\n"),
+			))
 		default:
 			lines = append(lines, "  ip link set dev \"$iface\" up")
 		}

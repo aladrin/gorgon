@@ -287,7 +287,7 @@ func (d *Driver) Up(ctx context.Context, names []string, opts UpOptions) error {
 		}
 		d.Logf("==> %s: Machine booted and ready! (127.0.0.1:%d -> :22, %s)", name, ms.SSHPort, ms.Accel)
 
-		if NeedsPostBootGuestNet(boxMeta.OSFamily, boxMeta.VagrantBox, spec) {
+		if NeedsPostBootGuestNet(boxMeta.OSFamily, boxMeta.VagrantBox, boxMeta.Name, boxMeta.InitSystem, spec) {
 			if err := d.configureGuestNetwork(ctx, target, boxMeta.OSFamily, spec); err != nil {
 				return err
 			}

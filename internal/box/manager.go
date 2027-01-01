@@ -45,6 +45,7 @@ type Metadata struct {
 	Name        string    `json:"name"`
 	Arch        string    `json:"arch"`
 	OSFamily    string    `json:"os_family"`
+	InitSystem  string    `json:"init_system,omitempty"`
 	Firmware    string    `json:"firmware"`
 	DiskBus     string    `json:"disk_bus,omitempty"`
 	NICModel    string    `json:"nic_model,omitempty"`
@@ -319,6 +320,8 @@ func (m *Manager) Ensure(ctx context.Context, name, arch string, custom map[stri
 	}
 
 	switch entry.Format {
+	case "devuan-autoinstall":
+		return m.bakeDevuan(ctx, entry)
 	case "openbsd-autoinstall":
 		return m.bakeOpenBSD(ctx, entry)
 	case "vagrant-cloud":
